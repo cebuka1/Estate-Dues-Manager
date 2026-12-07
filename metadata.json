@@ -1,0 +1,6 @@
+{
+  "name": "Emerald Estate Dues",
+  "description": "Mobile-first estate dues management application for tracking resident Security Dues and Development Fees in Nigerian Naira (₦), recording payments, generating PDF receipts, and exporting financial reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

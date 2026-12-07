@@ -1,0 +1,449 @@
+{
+  "entities": {
+    "EstateSettings": {
+      "title": "EstateSettings",
+      "description": "Configuration for the residential estate, active billing period, and annual dues targets.",
+      "type": "object",
+      "properties": {
+        "estateName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Official name of the residential estate."
+        },
+        "estateAddress": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Street address or location of the estate."
+        },
+        "activePeriod": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Active billing period label, e.g. January-December 2027."
+        },
+        "securityDuesTarget": {
+          "type": "number",
+          "description": "Expected annual estate security dues per resident in NGN."
+        },
+        "developmentFeeTarget": {
+          "type": "number",
+          "description": "Expected annual estate development fee per resident in NGN."
+        },
+        "roadLevyTarget": {
+          "type": "number",
+          "description": "Expected annual estate road levy per resident in NGN."
+        },
+        "receiptPrefix": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Prefix used for generated payment receipt numbers."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when settings were last updated."
+        }
+      },
+      "required": [
+        "estateName",
+        "estateAddress",
+        "activePeriod",
+        "securityDuesTarget",
+        "developmentFeeTarget",
+        "receiptPrefix",
+        "updatedAt"
+      ]
+    },
+    "Resident": {
+      "title": "Resident",
+      "description": "A registered resident household in the estate.",
+      "type": "object",
+      "properties": {
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Full name of the resident."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 30,
+          "description": "Contact phone number."
+        },
+        "houseNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "House or plot number."
+        },
+        "blockStreet": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Block, close, or street name."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional resident email address."
+        },
+        "dateRegistered": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Registration date in YYYY-MM-DD format."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who registered the resident."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "fullName",
+        "phone",
+        "houseNumber",
+        "blockStreet",
+        "email",
+        "dateRegistered",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "A recorded estate security dues, development fee, or road levy payment.",
+      "type": "object",
+      "properties": {
+        "residentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID of the paying resident."
+        },
+        "residentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Denormalized full name of the resident at payment time."
+        },
+        "houseNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Denormalized house number of the resident."
+        },
+        "blockStreet": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Denormalized block or street name."
+        },
+        "receiptNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Unique generated receipt number."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Security Dues", "Development Fee", "Road Levy"],
+          "description": "Payment category."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Amount paid in Nigerian Naira (NGN)."
+        },
+        "paymentDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Payment date in YYYY-MM-DD format."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Bank Transfer", "Cash", "POS"],
+          "description": "Method used to settle the payment."
+        },
+        "transactionRef": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional bank or POS transaction reference."
+        },
+        "paymentPeriod": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Billing period covered by this payment."
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional administrator remarks."
+        },
+        "recordedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who recorded the payment."
+        },
+        "recordedByEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Email of the administrator who recorded the payment."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "residentId",
+        "residentName",
+        "houseNumber",
+        "blockStreet",
+        "receiptNumber",
+        "category",
+        "amount",
+        "paymentDate",
+        "paymentMethod",
+        "transactionRef",
+        "paymentPeriod",
+        "remarks",
+        "recordedByUid",
+        "recordedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail entry for payment creations, edits, and deletions.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["CREATE", "UPDATE", "DELETE"],
+          "description": "Type of payment mutation performed."
+        },
+        "paymentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target payment document ID."
+        },
+        "receiptNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "Receipt number of the affected payment."
+        },
+        "residentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Resident document ID."
+        },
+        "residentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Resident name at time of audit event."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400,
+          "description": "Human-readable description of the change."
+        },
+        "previousAmount": {
+          "type": "number",
+          "description": "Previous payment amount if applicable."
+        },
+        "newAmount": {
+          "type": "number",
+          "description": "New payment amount if applicable."
+        },
+        "previousCategory": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Previous category if applicable."
+        },
+        "newCategory": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "New category if applicable."
+        },
+        "performedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who performed the action."
+        },
+        "performedByEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Email of the administrator who performed the action."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the audit event."
+        }
+      },
+      "required": [
+        "action",
+        "paymentId",
+        "receiptNumber",
+        "residentId",
+        "residentName",
+        "summary",
+        "performedByUid",
+        "performedByEmail",
+        "createdAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized estate administrator profile.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Verified administrator email."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the administrator."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Administrator role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["email", "displayName", "role", "createdAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Email allowlist document granting administrator access upon verified Google sign-in.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Invited administrator email address."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the admin who added this invite."
+        },
+        "addedByEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Email of the admin who added this invite."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["email", "addedByUid", "addedByEmail", "createdAt"]
+    },
+    "ReceiptCounter": {
+      "title": "ReceiptCounter",
+      "description": "Atomic sequence counter for generating sequential receipt numbers.",
+      "type": "object",
+      "properties": {
+        "lastSequence": {
+          "type": "number",
+          "description": "Last issued sequential receipt number."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last increment."
+        }
+      },
+      "required": ["lastSequence", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/EstateSettings" },
+      "description": "Estate profile and dues configuration."
+    },
+    "/residents/{residentId}": {
+      "schema": { "$ref": "#/entities/Resident" },
+      "description": "Registered residential estate households."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Recorded estate security dues and development fee payments."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail of payment creations, updates, and deletions."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Active authorized administrators keyed by Firebase UID."
+    },
+    "/adminInvites/{email}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Invited administrator email addresses."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/ReceiptCounter" },
+      "description": "Metadata counters such as sequential receipt numbers."
+    }
+  }
+}

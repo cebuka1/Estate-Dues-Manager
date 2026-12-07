@@ -1,0 +1,281 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny global catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'ebusco29@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email is string &&
+          exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email)))
+      );
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidEstateSettings(data) {
+      return data.keys().hasAll([
+          'estateName', 'estateAddress', 'activePeriod',
+          'securityDuesTarget', 'developmentFeeTarget', 'receiptPrefix', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'estateName', 'estateAddress', 'activePeriod',
+          'securityDuesTarget', 'developmentFeeTarget', 'roadLevyTarget', 'receiptPrefix', 'updatedAt'
+        ]) &&
+        data.estateName is string && data.estateName.size() >= 2 && data.estateName.size() <= 120 &&
+        data.estateAddress is string && data.estateAddress.size() <= 200 &&
+        data.activePeriod is string && data.activePeriod.size() >= 2 && data.activePeriod.size() <= 60 &&
+        data.securityDuesTarget is number && data.securityDuesTarget >= 0 && data.securityDuesTarget <= 100000000 &&
+        data.developmentFeeTarget is number && data.developmentFeeTarget >= 0 && data.developmentFeeTarget <= 100000000 &&
+        (!('roadLevyTarget' in data) || (data.roadLevyTarget is number && data.roadLevyTarget >= 0 && data.roadLevyTarget <= 100000000)) &&
+        data.receiptPrefix is string && data.receiptPrefix.size() >= 2 && data.receiptPrefix.size() <= 12 &&
+        data.receiptPrefix.matches('^[A-Z0-9\\-]+$') &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidResident(data) {
+      return data.keys().hasAll([
+          'fullName', 'phone', 'houseNumber', 'blockStreet',
+          'email', 'dateRegistered', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'fullName', 'phone', 'houseNumber', 'blockStreet',
+          'email', 'dateRegistered', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30 &&
+        data.houseNumber is string && data.houseNumber.size() >= 1 && data.houseNumber.size() <= 40 &&
+        data.blockStreet is string && data.blockStreet.size() >= 1 && data.blockStreet.size() <= 80 &&
+        data.email is string && data.email.size() <= 120 &&
+        isValidDateStr(data.dateRegistered) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'residentId', 'residentName', 'houseNumber', 'blockStreet',
+          'receiptNumber', 'category', 'amount', 'paymentDate',
+          'paymentMethod', 'transactionRef', 'paymentPeriod', 'remarks',
+          'recordedByUid', 'recordedByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'residentId', 'residentName', 'houseNumber', 'blockStreet',
+          'receiptNumber', 'category', 'amount', 'paymentDate',
+          'paymentMethod', 'transactionRef', 'paymentPeriod', 'remarks',
+          'recordedByUid', 'recordedByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.residentId) &&
+        data.residentName is string && data.residentName.size() >= 2 && data.residentName.size() <= 120 &&
+        data.houseNumber is string && data.houseNumber.size() >= 1 && data.houseNumber.size() <= 40 &&
+        data.blockStreet is string && data.blockStreet.size() >= 1 && data.blockStreet.size() <= 80 &&
+        data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40 &&
+        data.receiptNumber.matches('^[A-Z0-9\\-]+$') &&
+        data.category in ['Security Dues', 'Development Fee', 'Road Levy'] &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
+        isValidDateStr(data.paymentDate) &&
+        data.paymentMethod in ['Bank Transfer', 'Cash', 'POS'] &&
+        data.transactionRef is string && data.transactionRef.size() <= 80 &&
+        data.paymentPeriod is string && data.paymentPeriod.size() >= 2 && data.paymentPeriod.size() <= 60 &&
+        data.remarks is string && data.remarks.size() <= 300 &&
+        isValidId(data.recordedByUid) &&
+        data.recordedByEmail is string && data.recordedByEmail.size() >= 3 && data.recordedByEmail.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'action', 'paymentId', 'receiptNumber', 'residentId',
+          'residentName', 'summary', 'performedByUid', 'performedByEmail', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'action', 'paymentId', 'receiptNumber', 'residentId',
+          'residentName', 'summary', 'previousAmount', 'newAmount',
+          'previousCategory', 'newCategory', 'performedByUid', 'performedByEmail', 'createdAt'
+        ]) &&
+        data.action in ['CREATE', 'UPDATE', 'DELETE'] &&
+        isValidId(data.paymentId) &&
+        data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40 &&
+        isValidId(data.residentId) &&
+        data.residentName is string && data.residentName.size() >= 2 && data.residentName.size() <= 120 &&
+        data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 400 &&
+        (!('previousAmount' in data) || (data.previousAmount is number && data.previousAmount >= 0 && data.previousAmount <= 1000000000)) &&
+        (!('newAmount' in data) || (data.newAmount is number && data.newAmount >= 0 && data.newAmount <= 1000000000)) &&
+        (!('previousCategory' in data) || (data.previousCategory is string && data.previousCategory.size() <= 40)) &&
+        (!('newCategory' in data) || (data.newCategory is string && data.newCategory.size() <= 40)) &&
+        data.performedByUid == request.auth.uid &&
+        data.performedByEmail == request.auth.token.email &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role == 'admin' &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAdminInvite(data) {
+      return data.keys().hasAll(['email', 'addedByUid', 'addedByEmail', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'addedByUid', 'addedByEmail', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.addedByUid == request.auth.uid &&
+        data.addedByEmail == request.auth.token.email &&
+        data.createdAt == request.time;
+    }
+
+    function isValidReceiptCounter(data) {
+      return data.keys().hasAll(['lastSequence', 'updatedAt']) &&
+        data.keys().hasOnly(['lastSequence', 'updatedAt']) &&
+        data.lastSequence is number && data.lastSequence >= 0 && data.lastSequence <= 100000000 &&
+        data.updatedAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'estate' && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId) && settingId == 'estate' &&
+        isValidEstateSettings(incoming()) && isAdmin();
+      allow delete: if false;
+    }
+
+    match /residents/{residentId} {
+      allow get: if isValidId(residentId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(residentId) &&
+        isVerifiedUser() &&
+        isValidResident(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if isValidId(residentId) &&
+        isVerifiedUser() &&
+        isValidResident(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'phone', 'houseNumber', 'blockStreet',
+          'email', 'dateRegistered', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isValidId(residentId) && isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(paymentId) &&
+        isVerifiedUser() &&
+        isValidPayment(incoming()) &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().recordedByEmail == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        isAdmin() &&
+        (exists(/databases/$(database)/documents/residents/$(incoming().residentId)) ||
+          existsAfter(/databases/$(database)/documents/residents/$(incoming().residentId)));
+      allow update: if isValidId(paymentId) &&
+        isVerifiedUser() &&
+        isValidPayment(incoming()) &&
+        incoming().residentId == existing().residentId &&
+        incoming().receiptNumber == existing().receiptNumber &&
+        incoming().recordedByUid == existing().recordedByUid &&
+        incoming().recordedByEmail == existing().recordedByEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'residentName', 'houseNumber', 'blockStreet',
+          'category', 'amount', 'paymentDate', 'paymentMethod',
+          'transactionRef', 'paymentPeriod', 'remarks', 'updatedAt'
+        ]) &&
+        isAdmin();
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) &&
+        isVerifiedUser() &&
+        isValidAuditLog(incoming()) &&
+        isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) &&
+        isVerifiedUser() &&
+        isValidAdminUser(incoming()) &&
+        uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        (isBootstrappedAdmin() ||
+          (request.auth.token.email is string &&
+            exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email))));
+      allow update: if false;
+      allow delete: if isValidId(uid) && isBootstrappedAdmin() && uid != request.auth.uid;
+    }
+
+    match /adminInvites/{inviteEmail} {
+      allow get: if isVerifiedUser() &&
+        (isBootstrappedAdmin() || isAdmin() || request.auth.token.email == inviteEmail);
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        inviteEmail is string && inviteEmail.size() >= 3 && inviteEmail.size() <= 120 &&
+        isValidAdminInvite(incoming()) &&
+        incoming().email == inviteEmail &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isAdmin() && inviteEmail != 'ebusco29@gmail.com';
+    }
+
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && docId == 'receiptCounter' && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(docId) && docId == 'receiptCounter' &&
+        isValidReceiptCounter(incoming()) && isAdmin();
+      allow update: if isValidId(docId) && docId == 'receiptCounter' &&
+        isValidReceiptCounter(incoming()) &&
+        incoming().lastSequence > existing().lastSequence &&
+        isAdmin();
+      allow delete: if false;
+    }
+  }
+}
