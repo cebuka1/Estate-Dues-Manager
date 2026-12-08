@@ -71,13 +71,14 @@ service cloud.firestore {
           'email', 'dateRegistered', 'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'fullName', 'phone', 'houseNumber', 'blockStreet',
+          'fullName', 'phone', 'houseNumber', 'blockStreet', 'apartmentType',
           'email', 'dateRegistered', 'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
         data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30 &&
         data.houseNumber is string && data.houseNumber.size() >= 1 && data.houseNumber.size() <= 40 &&
         data.blockStreet is string && data.blockStreet.size() >= 1 && data.blockStreet.size() <= 80 &&
+        (!('apartmentType' in data) || (data.apartmentType is string && data.apartmentType.size() >= 1 && data.apartmentType.size() <= 60)) &&
         data.email is string && data.email.size() <= 120 &&
         isValidDateStr(data.dateRegistered) &&
         isValidId(data.createdByUid) &&
@@ -192,7 +193,7 @@ service cloud.firestore {
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'fullName', 'phone', 'houseNumber', 'blockStreet',
+          'fullName', 'phone', 'houseNumber', 'blockStreet', 'apartmentType',
           'email', 'dateRegistered', 'updatedAt'
         ]) &&
         isAdmin();

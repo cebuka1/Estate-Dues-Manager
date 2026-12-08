@@ -23,12 +23,23 @@ export interface EstateSettings {
   updatedAt?: unknown;
 }
 
+export const APARTMENT_TYPES = [
+  'Duplex',
+  '1 Bedroom Apartment',
+  '2 Bedroom Apartment',
+  '3 Bedroom Apartment',
+  'Bungalow',
+  'Self Contained',
+  'Other',
+] as const;
+
 export interface Resident {
   id: string;
   fullName: string;
   phone: string;
   houseNumber: string;
   blockStreet: string;
+  apartmentType?: string;
   email: string;
   dateRegistered: string;
   createdByUid: string;
@@ -102,4 +113,6 @@ export interface ResidentDuesSummary {
   status: PaymentStatus;
   lastPaymentDate: string | null;
   paymentCount: number;
+  securityPaidMonths: string[];
+  otherPaidPeriods: string[];
 }

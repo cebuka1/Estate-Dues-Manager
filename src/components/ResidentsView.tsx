@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { Edit2, History, Plus, Search, Trash2, UserPlus, X } from 'lucide-react';
-import type {
-  EstateSettings,
-  PaymentRecord,
-  Resident,
-  ResidentDuesSummary,
+import {
+  APARTMENT_TYPES,
+  type EstateSettings,
+  type PaymentRecord,
+  type Resident,
+  type ResidentDuesSummary,
 } from '../types/estate';
 import type { User } from '../lib/firebase';
 import {
@@ -49,6 +50,7 @@ export function ResidentsView({
     phone: '',
     houseNumber: '',
     blockStreet: '',
+    apartmentType: '',
     email: '',
     dateRegistered: getTodayISODate(),
   });
@@ -69,7 +71,8 @@ export function ResidentsView({
       r.fullName.toLowerCase().includes(q) ||
       r.houseNumber.toLowerCase().includes(q) ||
       r.phone.toLowerCase().includes(q) ||
-      r.blockStreet.toLowerCase().includes(q)
+      r.blockStreet.toLowerCase().includes(q) ||
+      (r.apartmentType && r.apartmentType.toLowerCase().includes(q))
     );
   });
 
@@ -80,6 +83,7 @@ export function ResidentsView({
       phone: '',
       houseNumber: '',
       blockStreet: '',
+      apartmentType: '',
       email: '',
       dateRegistered: getTodayISODate(),
     });
@@ -94,6 +98,7 @@ export function ResidentsView({
       phone: r.phone,
       houseNumber: r.houseNumber,
       blockStreet: r.blockStreet,
+      apartmentType: r.apartmentType || '',
       email: r.email || '',
       dateRegistered: r.dateRegistered,
     });
@@ -119,6 +124,10 @@ export function ResidentsView({
     }
     if (formState.blockStreet.trim().length < FIELD_LIMITS.blockStreetMin) {
       setFormError('Block or street name is required.');
+      return;
+    }
+    if (!formState.apartmentType.trim()) {
+      setFormError('Please select the apartment type.');
       return;
     }
 
@@ -194,7 +203,7 @@ export function ResidentsView({
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search by name, house number, or phone..."
+          placeholder="Search by name, house number, apartment type, or phone..."
           className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
         />
       </div>
@@ -229,6 +238,7 @@ export function ResidentsView({
                 <tr className="border-b border-neutral-200 bg-neutral-50 text-xs font-medium text-neutral-500">
                   <th className="py-3 px-4">Resident Name</th>
                   <th className="py-3 px-4">House & Street</th>
+                  <th className="py-3 px-4">Apartment Type</th>
                   <th className="py-3 px-4">Phone</th>
                   <th className="py-3 px-4">Date Registered</th>
                   <th className="py-3 px-4 text-right">Paid ({settings.activePeriod.split(' ')[0]})</th>
@@ -255,6 +265,9 @@ export function ResidentsView({
                       <td className="py-3 px-4">
                         <p className="font-medium text-neutral-800">{r.houseNumber}</p>
                         <p className="text-xs text-neutral-500">{r.blockStreet}</p>
+                      </td>
+                      <td className="py-3 px-4 text-xs font-medium text-neutral-700 whitespace-nowrap">
+                        {r.apartmentType || '—'}
                       </td>
                       <td className="py-3 px-4 font-mono-num text-xs text-neutral-700 whitespace-nowrap">
                         {r.phone}
@@ -390,6 +403,25 @@ export function ResidentsView({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1">
+                  Type of Apartment *
+                </label>
+                <select
+                  required
+                  value={formState.apartmentType}
+                  onChange={(e) => setFormState({ ...formState, apartmentType: e.target.value })}
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
+                >
+                  <option value="">Select apartment type...</option>
+                  {APARTMENT_TYPES.map((apt) => (
+                    <option key={apt} value={apt}>
+                      {apt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
@@ -468,7 +500,8 @@ export function ResidentsView({
                   {historyResident.fullName}
                 </h2>
                 <p className="text-xs text-neutral-500">
-                  {historyResident.houseNumber} · {historyResident.blockStreet} · {historyResident.phone}
+                  {historyResident.houseNumber}, {historyResident.blockStreet}
+                  {historyResident.apartmentType ? ` · Apartment: ${historyResident.apartmentType}` : ''} · {historyResident.phone}
                 </p>
               </div>
               <button

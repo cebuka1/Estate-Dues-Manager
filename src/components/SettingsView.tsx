@@ -17,6 +17,7 @@ import {
 } from '../lib/estateService';
 import { FIELD_LIMITS, formatTimestampDisplay, getTodayISODate } from '../lib/formatters';
 import { downloadJsonBackup, exportToCsv } from '../lib/exportUtils';
+import { PaymentPeriodSelect } from './PaymentPeriodSelect';
 
 interface SettingsViewProps {
   settings: EstateSettings;
@@ -165,14 +166,11 @@ export function SettingsView({
               <label className="block text-xs font-medium text-neutral-700 mb-1">
                 Active Billing Period *
               </label>
-              <input
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.activePeriodMax}
+              <PaymentPeriodSelect
                 value={form.activePeriod}
-                onChange={(e) => setForm({ ...form, activePeriod: e.target.value })}
-                placeholder="e.g. January–December 2027"
-                className="w-full px-3.5 py-2 text-sm border border-neutral-300 rounded-lg"
+                onChange={(nextPeriod) => setForm({ ...form, activePeriod: nextPeriod })}
+                activePeriod={settings.activePeriod}
+                className="w-full px-3.5 py-2 text-sm bg-white border border-neutral-300 rounded-lg"
               />
             </div>
           </div>

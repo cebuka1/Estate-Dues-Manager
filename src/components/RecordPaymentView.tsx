@@ -15,6 +15,7 @@ import {
   recordPaymentWithReceipt,
 } from '../lib/estateService';
 import { FIELD_LIMITS, formatNaira, getTodayISODate } from '../lib/formatters';
+import { getDefaultPeriodForCategory, PaymentPeriodSelect } from './PaymentPeriodSelect';
 
 interface RecordPaymentViewProps {
   residents: Resident[];
@@ -50,7 +51,9 @@ export function RecordPaymentView({
   const [paymentDate, setPaymentDate] = useState<string>(getTodayISODate());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Bank Transfer');
   const [transactionRef, setTransactionRef] = useState<string>('');
-  const [paymentPeriod, setPaymentPeriod] = useState<string>(settings.activePeriod);
+  const [paymentPeriod, setPaymentPeriod] = useState<string>(() =>
+    getDefaultPeriodForCategory('Security Dues', getTodayISODate(), settings.activePeriod)
+  );
   const [remarks, setRemarks] = useState<string>('');
 
   const [submitting, setSubmitting] = useState(false);
@@ -68,10 +71,6 @@ export function RecordPaymentView({
       onClearPreselected();
     }
   }, [preselectedResidentId, residents, onClearPreselected]);
-
-  useEffect(() => {
-    setPaymentPeriod(settings.activePeriod);
-  }, [settings.activePeriod]);
 
   const selectedResident = residents.find((r) => r.id === selectedResidentId) || null;
   const selectedSummary = summaries.find((s) => s.resident.id === selectedResidentId) || null;
@@ -103,6 +102,7 @@ export function RecordPaymentView({
 
   const handleCategoryChange = (nextCategory: PaymentCategory) => {
     setCategory(nextCategory);
+    setPaymentPeriod(getDefaultPeriodForCategory(nextCategory, paymentDate, settings.activePeriod));
     if (selectedSummary) {
       const remaining = getBalanceForCategory(selectedSummary, nextCategory);
       if (remaining > 0) {
@@ -371,19 +371,30 @@ export function RecordPaymentView({
           <label className="block text-xs font-medium text-neutral-700 mb-1.5">
             Payment Category *
           </label>
-          <div className="grid grid-cols-3 gap-2 p-1 bg-neutral-100 rounded-lg">
-            {(['Security Dues', 'Development Fee', 'Road Levy'] as PaymentCategory[]).map((cat) => (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 bg-neutral-100 rounded-lg">
+            {([
+              { id: 'Security Dues', cadence: 'Monthly' },
+              { id: 'Development Fee', cadence: 'One-Off' },
+              { id: 'Road Levy', cadence: 'Annually' },
+            ] as Array<{ id: PaymentCategory; cadence: string }>).map((item) => (
               <button
-                key={cat}
+                key={item.id}
                 type="button"
-                onClick={() => handleCategoryChange(cat)}
-                className={`py-2 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  category === cat
+                onClick={() => handleCategoryChange(item.id)}
+                className={`py-2 px-3 rounded-md transition-colors cursor-pointer text-center ${
+                  category === item.id
                     ? 'bg-[#0F3D2E] text-white'
                     : 'text-neutral-700 hover:text-neutral-900'
                 }`}
               >
-                {cat}
+                <span className="block text-sm font-medium whitespace-nowrap">{item.id}</span>
+                <span
+                  className={`block text-[11px] ${
+                    category === item.id ? 'text-emerald-100/80' : 'text-neutral-500'
+                  }`}
+                >
+                  {item.cadence}
+                </span>
               </button>
             ))}
           </div>
@@ -454,16 +465,24 @@ export function RecordPaymentView({
 
           <div>
             <label className="block text-xs font-medium text-neutral-700 mb-1.5">
-              Payment Period *
+              {category === 'Security Dues'
+                ? 'Payment Period (Monthly) *'
+                : category === 'Development Fee'
+                ? 'Payment Schedule (One-Off)'
+                : 'Payment Period (Annually) *'}
             </label>
-            <input
-              type="text"
-              required
-              maxLength={FIELD_LIMITS.activePeriodMax}
+            <PaymentPeriodSelect
+              key={category}
+              mode={
+                category === 'Security Dues'
+                  ? 'monthly'
+                  : category === 'Development Fee'
+                  ? 'one-off'
+                  : 'annual'
+              }
               value={paymentPeriod}
-              onChange={(e) => setPaymentPeriod(e.target.value)}
-              placeholder="e.g. January–December 2027"
-              className="w-full px-3.5 py-2.5 text-sm border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
+              onChange={setPaymentPeriod}
+              activePeriod={settings.activePeriod}
             />
           </div>
         </div>

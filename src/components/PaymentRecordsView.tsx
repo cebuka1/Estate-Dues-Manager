@@ -15,6 +15,7 @@ import {
   formatNaira,
 } from '../lib/formatters';
 import { deletePaymentWithAudit, updatePaymentWithAudit } from '../lib/estateService';
+import { PaymentPeriodSelect } from './PaymentPeriodSelect';
 
 interface PaymentRecordsViewProps {
   residents: Resident[];
@@ -34,7 +35,7 @@ export function PaymentRecordsView({
   const [activeTab, setActiveTab] = useState<'register' | 'ledger'>('register');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | PaymentCategory>('ALL');
-  const [periodFilter, setPeriodFilter] = useState<string>(settings.activePeriod);
+  const [periodFilter, setPeriodFilter] = useState<string>('ALL');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
@@ -262,6 +263,7 @@ export function PaymentRecordsView({
                   <th className="py-3 px-4">Resident</th>
                   <th className="py-3 px-4">House No.</th>
                   <th className="py-3 px-4 text-right">Security Dues Paid</th>
+                  <th className="py-3 px-4">Month / Period Paid</th>
                   <th className="py-3 px-4 text-right">Development Fee Paid</th>
                   <th className="py-3 px-4 text-right">Road Levy Paid</th>
                   <th className="py-3 px-4 text-right">Outstanding Balance</th>
@@ -272,7 +274,7 @@ export function PaymentRecordsView({
               <tbody className="divide-y divide-neutral-100 text-sm">
                 {registerRows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-sm text-neutral-500">
+                    <td colSpan={9} className="py-8 text-center text-sm text-neutral-500">
                       No matching resident records found.
                     </td>
                   </tr>
@@ -295,6 +297,24 @@ export function PaymentRecordsView({
                         </td>
                         <td className="py-3 px-4 font-mono-num text-right text-neutral-900">
                           {formatNaira(row.securityPaid)}
+                        </td>
+                        <td className="py-3 px-4 text-xs">
+                          {row.securityPaidMonths.length > 0 ? (
+                            <div className="space-y-0.5">
+                              <p className="font-medium text-neutral-800">
+                                {row.securityPaidMonths.join(', ')}
+                              </p>
+                              {row.otherPaidPeriods.length > 0 && (
+                                <p className="text-[11px] text-neutral-500">
+                                  {row.otherPaidPeriods.join(', ')}
+                                </p>
+                              )}
+                            </div>
+                          ) : row.otherPaidPeriods.length > 0 ? (
+                            <p className="text-neutral-600">{row.otherPaidPeriods.join(', ')}</p>
+                          ) : (
+                            <span className="text-neutral-400">—</span>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-mono-num text-right text-neutral-900">
                           {formatNaira(row.developmentPaid)}
@@ -328,7 +348,7 @@ export function PaymentRecordsView({
                   <th className="py-3 px-4">Receipt</th>
                   <th className="py-3 px-4">Resident</th>
                   <th className="py-3 px-4">Category</th>
-                  <th className="py-3 px-4">Period</th>
+                  <th className="py-3 px-4">Month / Period</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Method & Ref</th>
                   <th className="py-3 px-4 text-right">Amount</th>
@@ -493,12 +513,12 @@ export function PaymentRecordsView({
                   <label className="block text-xs font-medium text-neutral-700 mb-1">
                     Payment Period
                   </label>
-                  <input
-                    type="text"
-                    required
+                  <PaymentPeriodSelect
                     value={editPeriod}
-                    onChange={(e) => setEditPeriod(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg"
+                    onChange={setEditPeriod}
+                    activePeriod={settings.activePeriod}
+                    extraOptions={periods}
+                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg"
                   />
                 </div>
                 <div>

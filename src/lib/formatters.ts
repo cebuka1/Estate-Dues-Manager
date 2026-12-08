@@ -28,6 +28,7 @@ export const FIELD_LIMITS = {
   houseNumberMax: 40,
   blockStreetMin: 1,
   blockStreetMax: 80,
+  apartmentTypeMax: 60,
   emailMax: 120,
   datePattern: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   transactionRefMax: 80,
@@ -92,20 +93,47 @@ export function formatTimestampDisplay(ts: unknown): string {
   return String(ts);
 }
 
+const MONTH_INDEX_MAP: Record<string, number> = {
+  january: 0,
+  february: 1,
+  march: 2,
+  april: 3,
+  may: 4,
+  june: 5,
+  july: 6,
+  august: 7,
+  september: 8,
+  october: 9,
+  november: 10,
+  december: 11,
+};
+
+function getPeriodSortKey(period: string): number {
+  const match = period.trim().match(/^([A-Za-z]+)\s+(\d{4})$/);
+  if (match) {
+    const mIdx = MONTH_INDEX_MAP[match[1].toLowerCase()];
+    const yr = Number(match[2]);
+    if (mIdx !== undefined && Number.isFinite(yr)) {
+      return yr * 100 + mIdx;
+    }
+  }
+  return Number.MAX_SAFE_INTEGER;
+}
+
 export function computeResidentSummaries(
   residents: Resident[],
   payments: PaymentRecord[],
   settings: EstateSettings,
   periodFilter?: string
 ): ResidentDuesSummary[] {
-  const targetPeriod = periodFilter && periodFilter !== 'ALL' ? periodFilter : settings.activePeriod;
+  const hasExplicitPeriodFilter = Boolean(periodFilter && periodFilter !== 'ALL');
   const secTarget = Math.max(0, Number(settings.securityDuesTarget) || 0);
   const devTarget = Math.max(0, Number(settings.developmentFeeTarget) || 0);
   const roadTarget = Math.max(0, Number(settings.roadLevyTarget) || 0);
 
   const paymentsByResident = new Map<string, PaymentRecord[]>();
   for (const p of payments) {
-    if (periodFilter !== 'ALL' && p.paymentPeriod !== targetPeriod) {
+    if (hasExplicitPeriodFilter && p.paymentPeriod !== periodFilter) {
       continue;
     }
     const list = paymentsByResident.get(p.residentId) || [];
@@ -119,19 +147,36 @@ export function computeResidentSummaries(
     let developmentPaid = 0;
     let roadLevyPaid = 0;
     let lastPaymentDate: string | null = null;
+    const securityPeriodSet = new Set<string>();
+    const otherPeriodSet = new Set<string>();
 
     for (const p of resPayments) {
+      const trimmedPeriod = p.paymentPeriod?.trim();
       if (p.category === 'Security Dues') {
         securityPaid += p.amount;
+        if (trimmedPeriod) securityPeriodSet.add(trimmedPeriod);
       } else if (p.category === 'Development Fee') {
         developmentPaid += p.amount;
+        if (trimmedPeriod) otherPeriodSet.add(trimmedPeriod);
       } else if (p.category === 'Road Levy') {
         roadLevyPaid += p.amount;
+        if (trimmedPeriod) otherPeriodSet.add(trimmedPeriod);
       }
       if (!lastPaymentDate || p.paymentDate > lastPaymentDate) {
         lastPaymentDate = p.paymentDate;
       }
     }
+
+    const securityPaidMonths = Array.from(securityPeriodSet).sort((a, b) => {
+      const ka = getPeriodSortKey(a);
+      const kb = getPeriodSortKey(b);
+      if (ka !== kb) return ka - kb;
+      return a.localeCompare(b);
+    });
+
+    const otherPaidPeriods = Array.from(otherPeriodSet).filter(
+      (p) => !securityPeriodSet.has(p)
+    );
 
     const totalPaid = securityPaid + developmentPaid + roadLevyPaid;
     const securityBalance = Math.max(0, secTarget - securityPaid);
@@ -159,6 +204,8 @@ export function computeResidentSummaries(
       status,
       lastPaymentDate,
       paymentCount: resPayments.length,
+      securityPaidMonths,
+      otherPaidPeriods,
     };
   });
 }

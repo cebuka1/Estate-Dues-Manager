@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { ArrowRight, Plus, Users, Receipt, Database } from 'lucide-react';
 import type {
   EstateSettings,
@@ -7,6 +8,36 @@ import type {
   ResidentDuesSummary,
 } from '../types/estate';
 import { formatDateDisplay, formatNaira } from '../lib/formatters';
+
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+function extractYearFromPeriod(period: string | undefined): number | null {
+  if (!period) return null;
+  const match = period.match(/\b(20\d{2})\b/);
+  return match ? Number(match[1]) : null;
+}
+
+function parseMonthYear(period: string | undefined): { monthIdx: number; year: number } | null {
+  if (!period) return null;
+  const match = period.trim().match(/^([A-Za-z]+)\s+(20\d{2})$/);
+  if (!match) return null;
+  const monthIdx = MONTHS.findIndex((m) => m.toLowerCase() === match[1].toLowerCase());
+  if (monthIdx === -1) return null;
+  return { monthIdx, year: Number(match[2]) };
+}
 
 interface DashboardViewProps {
   residents: Resident[];
@@ -31,17 +62,18 @@ export function DashboardView({
   onSelectReceipt,
   onSeedSampleData,
 }: DashboardViewProps) {
-  const periodPayments = payments.filter((p) => p.paymentPeriod === settings.activePeriod);
+  const securityPayments = useMemo(
+    () => payments.filter((p) => p.category === 'Security Dues'),
+    [payments]
+  );
 
-  const totalSecurityCollected = periodPayments
-    .filter((p) => p.category === 'Security Dues')
-    .reduce((sum, p) => sum + p.amount, 0);
+  const totalSecurityCollected = securityPayments.reduce((sum, p) => sum + p.amount, 0);
 
-  const totalDevelopmentCollected = periodPayments
+  const totalDevelopmentCollected = payments
     .filter((p) => p.category === 'Development Fee')
     .reduce((sum, p) => sum + p.amount, 0);
 
-  const totalRoadLevyCollected = periodPayments
+  const totalRoadLevyCollected = payments
     .filter((p) => p.category === 'Road Levy')
     .reduce((sum, p) => sum + p.amount, 0);
 
@@ -66,13 +98,122 @@ export function DashboardView({
       ? Math.min(100, Math.round((totalRoadLevyCollected / expectedRoadLevyTotal) * 100))
       : 0;
 
+  const availableYears = useMemo(() => {
+    const yearSet = new Set<number>([2027, 2028]);
+    const activeYr = extractYearFromPeriod(settings.activePeriod);
+    if (activeYr && activeYr >= 2027) yearSet.add(activeYr);
+    for (const p of securityPayments) {
+      const periodYr = extractYearFromPeriod(p.paymentPeriod);
+      if (periodYr && periodYr >= 2027) {
+        yearSet.add(periodYr);
+      } else if (periodYr === null) {
+        const dateYr = Number(p.paymentDate?.slice(0, 4));
+        if (dateYr >= 2027) yearSet.add(dateYr);
+      }
+    }
+    return Array.from(yearSet).sort((a, b) => a - b);
+  }, [securityPayments, settings.activePeriod]);
+
+  const defaultYear = useMemo(() => {
+    const activeYr = extractYearFromPeriod(settings.activePeriod);
+    if (activeYr && activeYr >= 2027) return activeYr;
+    const latestWithPayment = securityPayments
+      .map((p) => extractYearFromPeriod(p.paymentPeriod) ?? Number(p.paymentDate?.slice(0, 4)))
+      .find((y) => Number.isFinite(y) && y >= 2027);
+    return latestWithPayment || 2027;
+  }, [securityPayments, settings.activePeriod]);
+
+  const [selectedSecurityYear, setSelectedSecurityYear] = useState<number>(defaultYear);
+
+  const availableMonthsForYear = useMemo(() => {
+    const base = MONTHS.map((m) => `${m} ${selectedSecurityYear}`);
+    const extraSet = new Set<string>();
+    for (const p of securityPayments) {
+      const parsed = parseMonthYear(p.paymentPeriod);
+      if (parsed && parsed.year === selectedSecurityYear) {
+        const canonical = `${MONTHS[parsed.monthIdx]} ${parsed.year}`;
+        if (!base.includes(canonical)) extraSet.add(canonical);
+      }
+    }
+    return [...base, ...Array.from(extraSet)];
+  }, [selectedSecurityYear, securityPayments]);
+
+  const defaultMonth = useMemo(() => {
+    const now = new Date();
+    const currentMonthLabel = `${MONTHS[now.getMonth()]} ${now.getFullYear()}`;
+    const hasCurrentMonthPayment = securityPayments.some(
+      (p) => p.paymentPeriod.trim().toLowerCase() === currentMonthLabel.toLowerCase()
+    );
+    if (hasCurrentMonthPayment && now.getFullYear() === selectedSecurityYear) {
+      return currentMonthLabel;
+    }
+
+    const latestMonthInYear = securityPayments.find((p) => {
+      const parsed = parseMonthYear(p.paymentPeriod);
+      return parsed && parsed.year === selectedSecurityYear;
+    });
+    if (latestMonthInYear) {
+      const parsed = parseMonthYear(latestMonthInYear.paymentPeriod)!;
+      return `${MONTHS[parsed.monthIdx]} ${parsed.year}`;
+    }
+
+    return `January ${selectedSecurityYear}`;
+  }, [securityPayments, selectedSecurityYear]);
+
+  const [selectedSecurityMonth, setSelectedSecurityMonth] = useState<string>(defaultMonth);
+
+  const activeMonth = availableMonthsForYear.includes(selectedSecurityMonth)
+    ? selectedSecurityMonth
+    : defaultMonth;
+
+  const monthlySecurityPayments = useMemo(() => {
+    return securityPayments.filter(
+      (p) => p.paymentPeriod.trim().toLowerCase() === activeMonth.toLowerCase()
+    );
+  }, [securityPayments, activeMonth]);
+
+  const monthlySecurityTotal = monthlySecurityPayments.reduce((sum, p) => sum + p.amount, 0);
+  const monthlySecurityResidentsCount = new Set(
+    monthlySecurityPayments.map((p) => p.residentId)
+  ).size;
+
+  const fullYearSecurityPayments = useMemo(() => {
+    return securityPayments.filter((p) => {
+      const periodYr = extractYearFromPeriod(p.paymentPeriod);
+      if (periodYr !== null) {
+        return periodYr === selectedSecurityYear;
+      }
+      return p.paymentDate?.startsWith(String(selectedSecurityYear));
+    });
+  }, [securityPayments, selectedSecurityYear]);
+
+  const fullYearSecurityTotal = fullYearSecurityPayments.reduce((sum, p) => sum + p.amount, 0);
+  const fullYearSecurityResidentsCount = new Set(
+    fullYearSecurityPayments.map((p) => p.residentId)
+  ).size;
+
+  const monthlyTotalsForSelectedYear = useMemo(() => {
+    return MONTHS.map((monthName) => {
+      const label = `${monthName} ${selectedSecurityYear}`;
+      const matching = fullYearSecurityPayments.filter(
+        (p) => p.paymentPeriod.trim().toLowerCase() === label.toLowerCase()
+      );
+      return {
+        label,
+        shortLabel: monthName.slice(0, 3),
+        amount: matching.reduce((sum, p) => sum + p.amount, 0),
+        residentCount: new Set(matching.map((p) => p.residentId)).size,
+      };
+    });
+  }, [fullYearSecurityPayments, selectedSecurityYear]);
+
   const recentPayments = payments.slice(0, 6);
 
   if (loading) {
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 6 }).map((_, idx) => (
+          {Array.from({ length: 9 }).map((_, idx) => (
             <div key={idx} className="h-28 bg-neutral-100 rounded-xl animate-pulse" />
           ))}
         </div>
@@ -116,7 +257,7 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* 6 Primary KPI Metrics */}
+      {/* Primary KPI Metrics (9 cards = 3 balanced rows of 3) */}
       <section aria-label="Estate collection summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-2">
           <p className="text-sm text-neutral-500 font-medium">Registered Residents</p>
@@ -162,6 +303,58 @@ export function DashboardView({
         </div>
 
         <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm text-neutral-500 font-medium">Security Dues · Monthly</p>
+            <select
+              value={activeMonth}
+              onChange={(e) => setSelectedSecurityMonth(e.target.value)}
+              aria-label="Select security dues month"
+              className="px-2 py-1 text-xs font-medium text-neutral-800 bg-neutral-50 border border-neutral-200 rounded-md focus:outline-none focus:border-[#0F3D2E]"
+            >
+              {availableMonthsForYear.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="text-3xl font-bold text-[#0F3D2E] font-mono-num">
+            {formatNaira(monthlySecurityTotal)}
+          </p>
+          <p className="text-xs text-neutral-500">
+            {monthlySecurityResidentsCount} of {residents.length} residents paid for {activeMonth}
+          </p>
+        </div>
+
+        <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm text-neutral-500 font-medium">Security Dues · Full Year</p>
+            <select
+              value={selectedSecurityYear}
+              onChange={(e) => {
+                const yr = Number(e.target.value);
+                setSelectedSecurityYear(yr);
+                setSelectedSecurityMonth(`January ${yr}`);
+              }}
+              aria-label="Select security dues year"
+              className="px-2 py-1 text-xs font-medium text-neutral-800 bg-neutral-50 border border-neutral-200 rounded-md focus:outline-none focus:border-[#0F3D2E]"
+            >
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="text-3xl font-bold text-[#0F3D2E] font-mono-num">
+            {formatNaira(fullYearSecurityTotal)}
+          </p>
+          <p className="text-xs text-neutral-500">
+            {fullYearSecurityResidentsCount} of {residents.length} residents paid in {selectedSecurityYear}
+          </p>
+        </div>
+
+        <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-2">
           <p className="text-sm text-neutral-500 font-medium">Total Outstanding Payments</p>
           <p className="text-3xl font-bold text-amber-700 font-mono-num">
             {formatNaira(totalOutstanding)}
@@ -190,6 +383,58 @@ export function DashboardView({
           <p className="text-xs text-neutral-500">
             Includes partially paid & outstanding accounts
           </p>
+        </div>
+      </section>
+
+      {/* Security Dues Monthly & Full Year Breakdown */}
+      <section className="bg-white border border-neutral-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-neutral-900">
+              Security Dues · {selectedSecurityYear} Monthly & Full Year Breakdown
+            </h2>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              Click any month to inspect its collection total in the monthly summary card above.
+            </p>
+          </div>
+          <div className="text-left sm:text-right">
+            <p className="text-xs text-neutral-500">Full Year ({selectedSecurityYear}) Total</p>
+            <p className="text-lg font-bold font-mono-num text-[#0F3D2E]">
+              {formatNaira(fullYearSecurityTotal)}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+          {monthlyTotalsForSelectedYear.map((m) => {
+            const isSelected = m.label.toLowerCase() === activeMonth.toLowerCase();
+            return (
+              <button
+                key={m.label}
+                type="button"
+                onClick={() => setSelectedSecurityMonth(m.label)}
+                className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'border-[#0F3D2E] bg-[#F6F9F7]'
+                    : 'border-neutral-200 bg-white hover:bg-neutral-50'
+                }`}
+              >
+                <p className="text-xs font-medium text-neutral-500">
+                  {m.shortLabel} {selectedSecurityYear}
+                </p>
+                <p
+                  className={`text-sm font-bold font-mono-num mt-0.5 ${
+                    m.amount > 0 ? 'text-[#0F3D2E]' : 'text-neutral-400'
+                  }`}
+                >
+                  {formatNaira(m.amount)}
+                </p>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  {m.residentCount} {m.residentCount === 1 ? 'resident' : 'residents'}
+                </p>
+              </button>
+            );
+          })}
         </div>
       </section>
 

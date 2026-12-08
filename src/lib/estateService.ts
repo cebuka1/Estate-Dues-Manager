@@ -285,6 +285,7 @@ export interface ResidentInput {
   phone: string;
   houseNumber: string;
   blockStreet: string;
+  apartmentType: string;
   email: string;
   dateRegistered: string;
 }
@@ -297,6 +298,7 @@ export async function createResident(input: ResidentInput, user: User): Promise<
     phone: input.phone.trim().slice(0, FIELD_LIMITS.phoneMax),
     houseNumber: input.houseNumber.trim().slice(0, FIELD_LIMITS.houseNumberMax),
     blockStreet: input.blockStreet.trim().slice(0, FIELD_LIMITS.blockStreetMax),
+    apartmentType: input.apartmentType.trim().slice(0, FIELD_LIMITS.apartmentTypeMax),
     email: input.email.trim().slice(0, FIELD_LIMITS.emailMax),
     dateRegistered: input.dateRegistered,
     createdByUid: user.uid,
@@ -319,6 +321,7 @@ export async function updateResident(residentId: string, input: ResidentInput): 
     phone: input.phone.trim().slice(0, FIELD_LIMITS.phoneMax),
     houseNumber: input.houseNumber.trim().slice(0, FIELD_LIMITS.houseNumberMax),
     blockStreet: input.blockStreet.trim().slice(0, FIELD_LIMITS.blockStreetMax),
+    apartmentType: input.apartmentType.trim().slice(0, FIELD_LIMITS.apartmentTypeMax),
     email: input.email.trim().slice(0, FIELD_LIMITS.emailMax),
     dateRegistered: input.dateRegistered,
     updatedAt: serverTimestamp(),
@@ -632,6 +635,7 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
       phone: '0803 412 8890',
       houseNumber: 'House 12',
       blockStreet: 'Block A, Palm Avenue',
+      apartmentType: 'Duplex',
       email: 'c.okafor@example.ng',
       dateRegistered: '2026-01-10',
     },
@@ -641,6 +645,7 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
       phone: '0809 221 5401',
       houseNumber: 'House 4',
       blockStreet: 'Block B, Acacia Close',
+      apartmentType: '3 Bedroom Apartment',
       email: 'amina.bello@example.ng',
       dateRegistered: '2026-02-04',
     },
@@ -650,6 +655,7 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
       phone: '0812 770 3319',
       houseNumber: 'House 19',
       blockStreet: 'Block A, Palm Avenue',
+      apartmentType: '2 Bedroom Apartment',
       email: 'seun.adeyemi@example.ng',
       dateRegistered: '2026-03-18',
     },
@@ -659,6 +665,7 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
       phone: '0706 558 1902',
       houseNumber: 'House 7',
       blockStreet: 'Block C, Cedar Crescent',
+      apartmentType: 'Bungalow',
       email: '',
       dateRegistered: '2026-05-22',
     },
@@ -668,6 +675,7 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
       phone: '0805 634 9021',
       houseNumber: 'House 15',
       blockStreet: 'Block B, Acacia Close',
+      apartmentType: 'Self Contained',
       email: 'ibrahim.d@example.ng',
       dateRegistered: '2026-08-14',
     },
@@ -679,6 +687,7 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
       phone: r.phone,
       houseNumber: r.houseNumber,
       blockStreet: r.blockStreet,
+      apartmentType: r.apartmentType,
       email: r.email,
       dateRegistered: r.dateRegistered,
       createdByUid: user.uid,
