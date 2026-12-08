@@ -2,10 +2,12 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   onSnapshot,
   query,
+  where,
   orderBy,
   limit,
   serverTimestamp,
@@ -21,9 +23,12 @@ import type {
   AdminUser,
   AuditLogEntry,
   EstateSettings,
+  OccupancyType,
   PaymentCategory,
   PaymentMethod,
   PaymentRecord,
+  PaymentSubmission,
+  PublicRegistrationConfig,
   Resident,
 } from '../types/estate';
 
@@ -80,7 +85,6 @@ export async function ensureAdminAccess(user: User): Promise<boolean> {
     return false;
   }
 
-  // Ensure admin profile exists in /admins/{uid}
   try {
     const adminRef = doc(db, 'admins', user.uid);
     const existingAdmin = await getDoc(adminRef);
@@ -99,20 +103,107 @@ export async function ensureAdminAccess(user: User): Promise<boolean> {
   return true;
 }
 
+function buildPublicConfigPayload(source: Partial<EstateSettings>) {
+  const cleanName = (source.estateName || DEFAULT_ESTATE_SETTINGS.estateName)
+    .trim()
+    .slice(0, FIELD_LIMITS.estateNameMax);
+  const cleanCode = (source.selfRegistrationCode || '').trim();
+  const prefix = (source.receiptPrefix || DEFAULT_ESTATE_SETTINGS.receiptPrefix)
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, FIELD_LIMITS.receiptPrefixMax) || 'EGE';
+
+  return {
+    enabled: Boolean(source.selfRegistrationEnabled),
+    estateName: cleanName || DEFAULT_ESTATE_SETTINGS.estateName,
+    estateAddress: (source.estateAddress || '').trim().slice(0, FIELD_LIMITS.estateAddressMax),
+    activePeriod: (source.activePeriod || DEFAULT_ESTATE_SETTINGS.activePeriod)
+      .trim()
+      .slice(0, FIELD_LIMITS.activePeriodMax),
+    securityDuesTarget: Math.max(0, Number(source.securityDuesTarget ?? DEFAULT_ESTATE_SETTINGS.securityDuesTarget) || 0),
+    developmentFeeTarget: Math.max(0, Number(source.developmentFeeTarget ?? DEFAULT_ESTATE_SETTINGS.developmentFeeTarget) || 0),
+    roadLevyTarget: Math.max(0, Number(source.roadLevyTarget ?? DEFAULT_ESTATE_SETTINGS.roadLevyTarget) || 0),
+    receiptPrefix: prefix,
+    requireCode: cleanCode.length > 0,
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export async function initializeDefaultSettingsIfMissing(): Promise<void> {
   const path = 'settings/estate';
   try {
     const ref = doc(db, 'settings', 'estate');
     const snap = await getDoc(ref);
+    const pubRef = doc(db, 'publicConfig', 'registration');
+    const pubSnap = await getDoc(pubRef);
+
     if (!snap.exists()) {
       await setDoc(ref, {
         ...DEFAULT_ESTATE_SETTINGS,
         updatedAt: serverTimestamp(),
       });
     }
+
+    const currentData = snap.exists()
+      ? ({ ...DEFAULT_ESTATE_SETTINGS, ...(snap.data() as Partial<EstateSettings>) })
+      : DEFAULT_ESTATE_SETTINGS;
+
+    if (!pubSnap.exists() || pubSnap.data().securityDuesTarget === undefined) {
+      await setDoc(pubRef, buildPublicConfigPayload(currentData));
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+export function subscribePublicRegistrationConfig(
+  onData: (config: PublicRegistrationConfig) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'publicConfig', 'registration'),
+    (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() as Partial<PublicRegistrationConfig>;
+        onData({
+          enabled: Boolean(data.enabled),
+          estateName: data.estateName || DEFAULT_ESTATE_SETTINGS.estateName,
+          estateAddress: data.estateAddress ?? DEFAULT_ESTATE_SETTINGS.estateAddress,
+          activePeriod: data.activePeriod || DEFAULT_ESTATE_SETTINGS.activePeriod,
+          securityDuesTarget: Number(data.securityDuesTarget ?? DEFAULT_ESTATE_SETTINGS.securityDuesTarget),
+          developmentFeeTarget: Number(data.developmentFeeTarget ?? DEFAULT_ESTATE_SETTINGS.developmentFeeTarget),
+          roadLevyTarget: Number(data.roadLevyTarget ?? DEFAULT_ESTATE_SETTINGS.roadLevyTarget),
+          receiptPrefix: data.receiptPrefix || DEFAULT_ESTATE_SETTINGS.receiptPrefix,
+          requireCode: Boolean(data.requireCode),
+        });
+      } else {
+        onData({
+          enabled: false,
+          estateName: DEFAULT_ESTATE_SETTINGS.estateName,
+          estateAddress: DEFAULT_ESTATE_SETTINGS.estateAddress,
+          activePeriod: DEFAULT_ESTATE_SETTINGS.activePeriod,
+          securityDuesTarget: DEFAULT_ESTATE_SETTINGS.securityDuesTarget,
+          developmentFeeTarget: DEFAULT_ESTATE_SETTINGS.developmentFeeTarget,
+          roadLevyTarget: DEFAULT_ESTATE_SETTINGS.roadLevyTarget,
+          receiptPrefix: DEFAULT_ESTATE_SETTINGS.receiptPrefix,
+          requireCode: false,
+        });
+      }
+    },
+    () => {
+      onData({
+        enabled: false,
+        estateName: DEFAULT_ESTATE_SETTINGS.estateName,
+        estateAddress: DEFAULT_ESTATE_SETTINGS.estateAddress,
+        activePeriod: DEFAULT_ESTATE_SETTINGS.activePeriod,
+        securityDuesTarget: DEFAULT_ESTATE_SETTINGS.securityDuesTarget,
+        developmentFeeTarget: DEFAULT_ESTATE_SETTINGS.developmentFeeTarget,
+        roadLevyTarget: DEFAULT_ESTATE_SETTINGS.roadLevyTarget,
+        receiptPrefix: DEFAULT_ESTATE_SETTINGS.receiptPrefix,
+        requireCode: false,
+      });
+    }
+  );
 }
 
 export function subscribeEstateSettings(
@@ -167,6 +258,34 @@ export function subscribeResidents(
   );
 }
 
+export function subscribeOwnResident(
+  uid: string,
+  onData: (resident: Resident | null) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'residents'),
+    where('createdByUid', '==', uid),
+    limit(1)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData(null);
+      } else {
+        const d = snap.docs[0];
+        onData({
+          id: d.id,
+          ...(d.data() as Omit<Resident, 'id'>),
+        });
+      }
+    },
+    () => {
+      onData(null);
+    }
+  );
+}
+
 export function subscribePayments(
   onData: (payments: PaymentRecord[]) => void,
   onError: (err: Error) => void
@@ -188,6 +307,83 @@ export function subscribePayments(
       } catch (wrapped) {
         onError(wrapped as Error);
       }
+    }
+  );
+}
+
+export function subscribeResidentApprovedPayments(
+  uid: string,
+  onData: (payments: PaymentRecord[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'payments'),
+    where('residentUid', '==', uid),
+    limit(500)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: PaymentRecord[] = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<PaymentRecord, 'id'>),
+        }))
+        .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
+      onData(items);
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export function subscribePaymentSubmissions(
+  onData: (submissions: PaymentSubmission[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = 'paymentSubmissions';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(500));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: PaymentSubmission[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<PaymentSubmission, 'id'>),
+      }));
+      onData(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    }
+  );
+}
+
+export function subscribeResidentPaymentSubmissions(
+  uid: string,
+  onData: (submissions: PaymentSubmission[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'paymentSubmissions'),
+    where('residentUid', '==', uid),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: PaymentSubmission[] = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<PaymentSubmission, 'id'>),
+        }))
+        .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
+      onData(items);
+    },
+    () => {
+      onData([]);
     }
   );
 }
@@ -262,19 +458,30 @@ export function subscribeAdmins(
 
 export async function saveEstateSettings(settings: EstateSettings): Promise<void> {
   const prefix = settings.receiptPrefix.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  const cleanName = settings.estateName.trim().slice(0, FIELD_LIMITS.estateNameMax);
+  const selfRegEnabled = Boolean(settings.selfRegistrationEnabled);
+  const selfRegCode = (settings.selfRegistrationCode || '')
+    .trim()
+    .slice(0, FIELD_LIMITS.registrationCodeMax);
+
   const payload = {
-    estateName: settings.estateName.trim().slice(0, FIELD_LIMITS.estateNameMax),
+    estateName: cleanName,
     estateAddress: settings.estateAddress.trim().slice(0, FIELD_LIMITS.estateAddressMax),
     activePeriod: settings.activePeriod.trim().slice(0, FIELD_LIMITS.activePeriodMax),
     securityDuesTarget: Math.max(0, Number(settings.securityDuesTarget) || 0),
     developmentFeeTarget: Math.max(0, Number(settings.developmentFeeTarget) || 0),
     roadLevyTarget: Math.max(0, Number(settings.roadLevyTarget) || 0),
     receiptPrefix: prefix.slice(0, FIELD_LIMITS.receiptPrefixMax) || 'EGE',
+    selfRegistrationEnabled: selfRegEnabled,
+    selfRegistrationCode: selfRegCode,
     updatedAt: serverTimestamp(),
   };
 
   try {
-    await setDoc(doc(db, 'settings', 'estate'), payload);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'settings', 'estate'), payload);
+    batch.set(doc(db, 'publicConfig', 'registration'), buildPublicConfigPayload(payload));
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'settings/estate');
   }
@@ -286,22 +493,63 @@ export interface ResidentInput {
   houseNumber: string;
   blockStreet: string;
   apartmentType: string;
+  occupancyType?: OccupancyType;
+  householdSize?: number;
+  householdMembers?: string[];
   email: string;
   dateRegistered: string;
+}
+
+function sanitizeHouseholdFields(input: {
+  occupancyType?: OccupancyType;
+  householdSize?: number;
+  householdMembers?: string[];
+}): {
+  occupancyType: OccupancyType;
+  householdSize: number;
+  householdMembers: string[];
+} {
+  const occupancyType: OccupancyType =
+    input.occupancyType === 'Landlord' || input.occupancyType === 'Tenant'
+      ? input.occupancyType
+      : 'Tenant';
+
+  const cleanMembers = (input.householdMembers || [])
+    .map((m) => m.trim().slice(0, FIELD_LIMITS.householdMemberEntryMax))
+    .filter(Boolean)
+    .slice(0, FIELD_LIMITS.householdMembersMaxCount);
+
+  const minSize = Math.max(FIELD_LIMITS.householdSizeMin, 1 + cleanMembers.length);
+  const rawSize = Math.round(Number(input.householdSize) || minSize);
+  const householdSize = Math.min(
+    FIELD_LIMITS.householdSizeMax,
+    Math.max(minSize, rawSize)
+  );
+
+  return {
+    occupancyType,
+    householdSize,
+    householdMembers: cleanMembers,
+  };
 }
 
 export async function createResident(input: ResidentInput, user: User): Promise<string> {
   const residentId = generateDocId('res');
   const path = `residents/${residentId}`;
+  const household = sanitizeHouseholdFields(input);
   const payload = {
     fullName: input.fullName.trim().slice(0, FIELD_LIMITS.fullNameMax),
     phone: input.phone.trim().slice(0, FIELD_LIMITS.phoneMax),
     houseNumber: input.houseNumber.trim().slice(0, FIELD_LIMITS.houseNumberMax),
     blockStreet: input.blockStreet.trim().slice(0, FIELD_LIMITS.blockStreetMax),
     apartmentType: input.apartmentType.trim().slice(0, FIELD_LIMITS.apartmentTypeMax),
+    occupancyType: household.occupancyType,
+    householdSize: household.householdSize,
+    householdMembers: household.householdMembers,
     email: input.email.trim().slice(0, FIELD_LIMITS.emailMax),
     dateRegistered: input.dateRegistered,
     createdByUid: user.uid,
+    approvalStatus: 'approved',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -314,14 +562,134 @@ export async function createResident(input: ResidentInput, user: User): Promise<
   }
 }
 
+export async function fetchOwnResidentRecord(uid: string): Promise<Resident | null> {
+  try {
+    const q = query(
+      collection(db, 'residents'),
+      where('createdByUid', '==', uid),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+    const d = snap.docs[0];
+    return {
+      id: d.id,
+      ...(d.data() as Omit<Resident, 'id'>),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function selfRegisterResident(
+  input: ResidentInput & { registrationCode?: string },
+  user: User
+): Promise<Resident> {
+  const residentId = generateDocId('res');
+  const cleanCode = (input.registrationCode || '').trim().slice(0, FIELD_LIMITS.registrationCodeMax);
+  const household = sanitizeHouseholdFields(input);
+  const payload: Record<string, unknown> = {
+    fullName: input.fullName.trim().slice(0, FIELD_LIMITS.fullNameMax),
+    phone: input.phone.trim().slice(0, FIELD_LIMITS.phoneMax),
+    houseNumber: input.houseNumber.trim().slice(0, FIELD_LIMITS.houseNumberMax),
+    blockStreet: input.blockStreet.trim().slice(0, FIELD_LIMITS.blockStreetMax),
+    apartmentType: input.apartmentType.trim().slice(0, FIELD_LIMITS.apartmentTypeMax),
+    occupancyType: household.occupancyType,
+    householdSize: household.householdSize,
+    householdMembers: household.householdMembers,
+    email: input.email.trim().slice(0, FIELD_LIMITS.emailMax),
+    dateRegistered: input.dateRegistered,
+    createdByUid: user.uid,
+    selfRegistered: true,
+    approvalStatus: 'pending',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanCode) {
+    payload.registrationCode = cleanCode;
+  }
+
+  try {
+    await setDoc(doc(db, 'residents', residentId), payload);
+    return {
+      id: residentId,
+      fullName: payload.fullName as string,
+      phone: payload.phone as string,
+      houseNumber: payload.houseNumber as string,
+      blockStreet: payload.blockStreet as string,
+      apartmentType: payload.apartmentType as string,
+      occupancyType: household.occupancyType,
+      householdSize: household.householdSize,
+      householdMembers: household.householdMembers,
+      email: payload.email as string,
+      dateRegistered: payload.dateRegistered as string,
+      createdByUid: user.uid,
+      selfRegistered: true,
+      approvalStatus: 'pending',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('insufficient')) {
+      throw new Error(
+        'Registration could not be completed. Please verify the estate registration code or confirm with estate management that self-registration is enabled.'
+      );
+    }
+    handleFirestoreError(err, OperationType.CREATE, `residents/${residentId}`);
+  }
+}
+
+export async function updateOwnPendingResident(
+  residentId: string,
+  input: Omit<ResidentInput, 'dateRegistered'>
+): Promise<void> {
+  const path = `residents/${residentId}`;
+  const household = sanitizeHouseholdFields(input);
+  try {
+    await updateDoc(doc(db, 'residents', residentId), {
+      fullName: input.fullName.trim().slice(0, FIELD_LIMITS.fullNameMax),
+      phone: input.phone.trim().slice(0, FIELD_LIMITS.phoneMax),
+      houseNumber: input.houseNumber.trim().slice(0, FIELD_LIMITS.houseNumberMax),
+      blockStreet: input.blockStreet.trim().slice(0, FIELD_LIMITS.blockStreetMax),
+      apartmentType: input.apartmentType.trim().slice(0, FIELD_LIMITS.apartmentTypeMax),
+      occupancyType: household.occupancyType,
+      householdSize: household.householdSize,
+      householdMembers: household.householdMembers,
+      email: input.email.trim().slice(0, FIELD_LIMITS.emailMax),
+      approvalStatus: 'pending',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function setResidentApprovalStatus(
+  residentId: string,
+  approvalStatus: 'approved' | 'rejected'
+): Promise<void> {
+  const path = `residents/${residentId}`;
+  try {
+    await updateDoc(doc(db, 'residents', residentId), {
+      approvalStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function updateResident(residentId: string, input: ResidentInput): Promise<void> {
   const path = `residents/${residentId}`;
+  const household = sanitizeHouseholdFields(input);
   const payload = {
     fullName: input.fullName.trim().slice(0, FIELD_LIMITS.fullNameMax),
     phone: input.phone.trim().slice(0, FIELD_LIMITS.phoneMax),
     houseNumber: input.houseNumber.trim().slice(0, FIELD_LIMITS.houseNumberMax),
     blockStreet: input.blockStreet.trim().slice(0, FIELD_LIMITS.blockStreetMax),
     apartmentType: input.apartmentType.trim().slice(0, FIELD_LIMITS.apartmentTypeMax),
+    occupancyType: household.occupancyType,
+    householdSize: household.householdSize,
+    householdMembers: household.householdMembers,
     email: input.email.trim().slice(0, FIELD_LIMITS.emailMax),
     dateRegistered: input.dateRegistered,
     updatedAt: serverTimestamp(),
@@ -389,11 +757,10 @@ export async function recordPaymentWithReceipt(
   allowDuplicateOverride = false
 ): Promise<PaymentRecord> {
   const cleanRef = input.transactionRef.trim().slice(0, FIELD_LIMITS.transactionRefMax);
-  const cleanPeriod = input.paymentPeriod.trim().slice(0, FIELD_LIMITS.activePeriodMax);
+  const cleanPeriod = input.paymentPeriod.trim().slice(0, FIELD_LIMITS.paymentPeriodMax);
   const cleanRemarks = input.remarks.trim().slice(0, FIELD_LIMITS.remarksMax);
   const amountNum = Number(input.amount);
 
-  // Duplicate transaction reference protection (hard block)
   if (cleanRef.length > 0) {
     const refMatch = existingPayments.find(
       (p) => p.transactionRef.trim().toLowerCase() === cleanRef.toLowerCase()
@@ -407,7 +774,6 @@ export async function recordPaymentWithReceipt(
     }
   }
 
-  // Same-day identical payment guard (soft warning unless confirmed)
   if (!allowDuplicateOverride) {
     const sameDayMatch = existingPayments.find(
       (p) =>
@@ -431,6 +797,8 @@ export async function recordPaymentWithReceipt(
   const year = input.paymentDate.slice(0, 4) || String(new Date().getFullYear());
   const prefix = (settings.receiptPrefix || 'EGE').toUpperCase().replace(/[^A-Z0-9-]/g, '');
 
+  const residentUid = input.resident.selfRegistered ? input.resident.createdByUid : undefined;
+
   try {
     const receiptNumber = await runTransaction(db, async (tx) => {
       const counterRef = doc(db, 'meta', 'receiptCounter');
@@ -447,7 +815,7 @@ export async function recordPaymentWithReceipt(
       });
 
       const paymentRef = doc(db, 'payments', paymentId);
-      tx.set(paymentRef, {
+      const paymentDoc: Record<string, unknown> = {
         residentId: input.resident.id,
         residentName: input.resident.fullName.slice(0, FIELD_LIMITS.fullNameMax),
         houseNumber: input.resident.houseNumber.slice(0, FIELD_LIMITS.houseNumberMax),
@@ -464,7 +832,11 @@ export async function recordPaymentWithReceipt(
         recordedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (residentUid) {
+        paymentDoc.residentUid = residentUid;
+      }
+      tx.set(paymentRef, paymentDoc);
 
       const logRef = doc(db, 'auditLogs', logId);
       tx.set(logRef, {
@@ -473,7 +845,7 @@ export async function recordPaymentWithReceipt(
         receiptNumber: generatedReceipt,
         residentId: input.resident.id,
         residentName: input.resident.fullName.slice(0, FIELD_LIMITS.fullNameMax),
-        summary: `Recorded ${input.category} payment of ₦${amountNum.toLocaleString('en-NG')} via ${input.paymentMethod} for ${cleanPeriod}.`,
+        summary: `Recorded ${input.category} payment of ₦${amountNum.toLocaleString('en-NG')} via ${input.paymentMethod} for ${cleanPeriod}.`.slice(0, 400),
         newAmount: amountNum,
         newCategory: input.category,
         performedByUid: user.uid,
@@ -487,6 +859,7 @@ export async function recordPaymentWithReceipt(
     return {
       id: paymentId,
       residentId: input.resident.id,
+      ...(residentUid ? { residentUid } : {}),
       residentName: input.resident.fullName,
       houseNumber: input.resident.houseNumber,
       blockStreet: input.resident.blockStreet,
@@ -503,6 +876,242 @@ export async function recordPaymentWithReceipt(
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `payments/${paymentId}`);
+  }
+}
+
+export async function submitResidentPayment(
+  input: PaymentInput & { replacesPaymentId?: string },
+  user: User
+): Promise<string> {
+  const submissionId = generateDocId('sub');
+  const payload: Record<string, unknown> = {
+    residentId: input.resident.id,
+    residentUid: user.uid,
+    residentName: input.resident.fullName.slice(0, FIELD_LIMITS.fullNameMax),
+    houseNumber: input.resident.houseNumber.slice(0, FIELD_LIMITS.houseNumberMax),
+    blockStreet: input.resident.blockStreet.slice(0, FIELD_LIMITS.blockStreetMax),
+    category: input.category,
+    amount: Number(input.amount),
+    paymentDate: input.paymentDate,
+    paymentMethod: input.paymentMethod,
+    transactionRef: input.transactionRef.trim().slice(0, FIELD_LIMITS.transactionRefMax),
+    paymentPeriod: input.paymentPeriod.trim().slice(0, FIELD_LIMITS.paymentPeriodMax),
+    remarks: input.remarks.trim().slice(0, FIELD_LIMITS.remarksMax),
+    status: 'pending',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (input.replacesPaymentId) {
+    payload.replacesPaymentId = input.replacesPaymentId;
+  }
+
+  try {
+    await setDoc(doc(db, 'paymentSubmissions', submissionId), payload);
+    return submissionId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `paymentSubmissions/${submissionId}`);
+  }
+}
+
+export async function updateResidentPaymentSubmission(
+  submissionId: string,
+  updates: {
+    category: PaymentCategory;
+    amount: number;
+    paymentDate: string;
+    paymentMethod: PaymentMethod;
+    transactionRef: string;
+    paymentPeriod: string;
+    remarks: string;
+  }
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'paymentSubmissions', submissionId), {
+      category: updates.category,
+      amount: Number(updates.amount),
+      paymentDate: updates.paymentDate,
+      paymentMethod: updates.paymentMethod,
+      transactionRef: updates.transactionRef.trim().slice(0, FIELD_LIMITS.transactionRefMax),
+      paymentPeriod: updates.paymentPeriod.trim().slice(0, FIELD_LIMITS.paymentPeriodMax),
+      remarks: updates.remarks.trim().slice(0, FIELD_LIMITS.remarksMax),
+      status: 'pending',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `paymentSubmissions/${submissionId}`);
+  }
+}
+
+export async function deleteResidentPaymentSubmission(submissionId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'paymentSubmissions', submissionId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `paymentSubmissions/${submissionId}`);
+  }
+}
+
+export async function approvePaymentSubmission(
+  submission: PaymentSubmission,
+  settings: EstateSettings,
+  existingPayments: PaymentRecord[],
+  user: User,
+  adminNote = ''
+): Promise<void> {
+  const cleanRef = submission.transactionRef.trim().slice(0, FIELD_LIMITS.transactionRefMax);
+  const cleanPeriod = submission.paymentPeriod.trim().slice(0, FIELD_LIMITS.paymentPeriodMax);
+  const cleanRemarks = submission.remarks.trim().slice(0, FIELD_LIMITS.remarksMax);
+  const amountNum = Number(submission.amount);
+  const cleanNote = adminNote.trim().slice(0, FIELD_LIMITS.remarksMax);
+
+  if (cleanRef.length > 0) {
+    const refMatch = existingPayments.find(
+      (p) =>
+        p.id !== submission.replacesPaymentId &&
+        p.transactionRef.trim().toLowerCase() === cleanRef.toLowerCase()
+    );
+    if (refMatch) {
+      throw new DuplicatePaymentError(
+        `Transaction reference "${cleanRef}" already exists on receipt ${refMatch.receiptNumber}.`,
+        true,
+        refMatch.receiptNumber
+      );
+    }
+  }
+
+  const logId = generateDocId('log');
+  const year = submission.paymentDate.slice(0, 4) || String(new Date().getFullYear());
+  const prefix = (settings.receiptPrefix || 'EGE').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const subRef = doc(db, 'paymentSubmissions', submission.id);
+
+      if (submission.replacesPaymentId) {
+        const targetRef = doc(db, 'payments', submission.replacesPaymentId);
+        const targetSnap = await tx.get(targetRef);
+        if (!targetSnap.exists()) {
+          throw new Error('The original payment record could not be found.');
+        }
+        const existingData = targetSnap.data() as Omit<PaymentRecord, 'id'>;
+
+        tx.update(targetRef, {
+          residentUid: submission.residentUid,
+          residentName: submission.residentName.slice(0, FIELD_LIMITS.fullNameMax),
+          houseNumber: submission.houseNumber.slice(0, FIELD_LIMITS.houseNumberMax),
+          blockStreet: submission.blockStreet.slice(0, FIELD_LIMITS.blockStreetMax),
+          category: submission.category,
+          amount: amountNum,
+          paymentDate: submission.paymentDate,
+          paymentMethod: submission.paymentMethod,
+          transactionRef: cleanRef,
+          paymentPeriod: cleanPeriod,
+          remarks: cleanRemarks,
+          updatedAt: serverTimestamp(),
+        });
+
+        tx.set(doc(db, 'auditLogs', logId), {
+          action: 'UPDATE',
+          paymentId: submission.replacesPaymentId,
+          receiptNumber: existingData.receiptNumber,
+          residentId: submission.residentId,
+          residentName: submission.residentName.slice(0, FIELD_LIMITS.fullNameMax),
+          summary: `Approved resident update to ${existingData.receiptNumber}: ₦${existingData.amount.toLocaleString('en-NG')} (${existingData.category}) -> ₦${amountNum.toLocaleString('en-NG')} (${submission.category}) for ${cleanPeriod}.`.slice(0, 400),
+          previousAmount: existingData.amount,
+          newAmount: amountNum,
+          previousCategory: existingData.category,
+          newCategory: submission.category,
+          performedByUid: user.uid,
+          performedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
+          createdAt: serverTimestamp(),
+        });
+
+        const subUpdate: Record<string, unknown> = {
+          status: 'approved',
+          approvedPaymentId: submission.replacesPaymentId,
+          approvedReceiptNumber: existingData.receiptNumber,
+          updatedAt: serverTimestamp(),
+        };
+        if (cleanNote) subUpdate.adminNote = cleanNote;
+        tx.update(subRef, subUpdate);
+      } else {
+        const counterRef = doc(db, 'meta', 'receiptCounter');
+        const counterSnap = await tx.get(counterRef);
+        const nextSeq = counterSnap.exists()
+          ? Number(counterSnap.data().lastSequence || 0) + 1
+          : 1;
+        const generatedReceipt = `${prefix}-${year}-${String(nextSeq).padStart(4, '0')}`;
+
+        tx.set(counterRef, {
+          lastSequence: nextSeq,
+          updatedAt: serverTimestamp(),
+        });
+
+        const paymentId = generateDocId('pay');
+        tx.set(doc(db, 'payments', paymentId), {
+          residentId: submission.residentId,
+          residentUid: submission.residentUid,
+          residentName: submission.residentName.slice(0, FIELD_LIMITS.fullNameMax),
+          houseNumber: submission.houseNumber.slice(0, FIELD_LIMITS.houseNumberMax),
+          blockStreet: submission.blockStreet.slice(0, FIELD_LIMITS.blockStreetMax),
+          receiptNumber: generatedReceipt,
+          category: submission.category,
+          amount: amountNum,
+          paymentDate: submission.paymentDate,
+          paymentMethod: submission.paymentMethod,
+          transactionRef: cleanRef,
+          paymentPeriod: cleanPeriod,
+          remarks: cleanRemarks,
+          recordedByUid: user.uid,
+          recordedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        tx.set(doc(db, 'auditLogs', logId), {
+          action: 'CREATE',
+          paymentId,
+          receiptNumber: generatedReceipt,
+          residentId: submission.residentId,
+          residentName: submission.residentName.slice(0, FIELD_LIMITS.fullNameMax),
+          summary: `Approved resident-submitted ${submission.category} payment of ₦${amountNum.toLocaleString('en-NG')} via ${submission.paymentMethod} for ${cleanPeriod}.`.slice(0, 400),
+          newAmount: amountNum,
+          newCategory: submission.category,
+          performedByUid: user.uid,
+          performedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
+          createdAt: serverTimestamp(),
+        });
+
+        const subUpdate: Record<string, unknown> = {
+          status: 'approved',
+          approvedPaymentId: paymentId,
+          approvedReceiptNumber: generatedReceipt,
+          updatedAt: serverTimestamp(),
+        };
+        if (cleanNote) subUpdate.adminNote = cleanNote;
+        tx.update(subRef, subUpdate);
+      }
+    });
+  } catch (err) {
+    if (err instanceof DuplicatePaymentError) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `paymentSubmissions/${submission.id}`);
+  }
+}
+
+export async function rejectPaymentSubmission(
+  submissionId: string,
+  adminNote: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'paymentSubmissions', submissionId), {
+      status: 'rejected',
+      adminNote: adminNote.trim().slice(0, FIELD_LIMITS.remarksMax) || 'Declined by administrator',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `paymentSubmissions/${submissionId}`);
   }
 }
 
@@ -527,7 +1136,7 @@ export async function updatePaymentWithAudit(
 
   const amountNum = Number(updates.amount);
   const cleanRef = updates.transactionRef.trim().slice(0, FIELD_LIMITS.transactionRefMax);
-  const cleanPeriod = updates.paymentPeriod.trim().slice(0, FIELD_LIMITS.activePeriodMax);
+  const cleanPeriod = updates.paymentPeriod.trim().slice(0, FIELD_LIMITS.paymentPeriodMax);
   const cleanRemarks = updates.remarks.trim().slice(0, FIELD_LIMITS.remarksMax);
 
   batch.update(paymentRef, {
@@ -576,7 +1185,6 @@ export async function deletePaymentWithAudit(
   const logRef = doc(db, 'auditLogs', logId);
 
   batch.delete(paymentRef);
-
   const reasonNote = reason.trim() ? ` Reason: ${reason.trim()}` : '';
   batch.set(logRef, {
     action: 'DELETE',
@@ -584,7 +1192,7 @@ export async function deletePaymentWithAudit(
     receiptNumber: payment.receiptNumber,
     residentId: payment.residentId,
     residentName: payment.residentName,
-    summary: `Deleted ${payment.category} payment ${payment.receiptNumber} of ₦${payment.amount.toLocaleString('en-NG')}.${reasonNote}`.slice(0, 400),
+    summary: `Deleted payment ${payment.receiptNumber} (₦${payment.amount.toLocaleString('en-NG')} for ${payment.category}).${reasonNote}`.slice(0, 400),
     previousAmount: payment.amount,
     previousCategory: payment.category,
     performedByUid: user.uid,
@@ -599,12 +1207,13 @@ export async function deletePaymentWithAudit(
   }
 }
 
-export async function addAdminInvite(emailToInvite: string, user: User): Promise<void> {
-  const normalized = emailToInvite.trim().toLowerCase();
-  const path = `adminInvites/${normalized}`;
+export async function addAdminInvite(email: string, user: User): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase().slice(0, 120);
+  if (!cleanEmail) return;
+  const path = `adminInvites/${cleanEmail}`;
   try {
-    await setDoc(doc(db, 'adminInvites', normalized), {
-      email: normalized,
+    await setDoc(doc(db, 'adminInvites', cleanEmail), {
+      email: cleanEmail,
       addedByUid: user.uid,
       addedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
       createdAt: serverTimestamp(),
@@ -623,60 +1232,63 @@ export async function removeAdminInvite(email: string): Promise<void> {
   }
 }
 
-export async function seedSampleEstateData(user: User, settings: EstateSettings): Promise<void> {
-  const batch = writeBatch(db);
-  const period = settings.activePeriod || DEFAULT_ESTATE_SETTINGS.activePeriod;
+export async function seedSampleEstateData(
+  user: User,
+  settings: EstateSettings
+): Promise<void> {
   const prefix = (settings.receiptPrefix || 'EGE').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  const period = settings.activePeriod || DEFAULT_ESTATE_SETTINGS.activePeriod;
+  const batch = writeBatch(db);
 
   const sampleResidents = [
     {
-      id: 'res_sample_1',
+      id: generateDocId('res'),
       fullName: 'Chukwuemeka Okafor',
       phone: '0803 412 8890',
-      houseNumber: 'House 12',
-      blockStreet: 'Block A, Palm Avenue',
+      houseNumber: 'House 4',
+      blockStreet: 'Block A, Palm Close',
       apartmentType: 'Duplex',
       email: 'c.okafor@example.ng',
       dateRegistered: '2026-01-10',
     },
     {
-      id: 'res_sample_2',
-      fullName: 'Amina Bello',
-      phone: '0809 221 5401',
-      houseNumber: 'House 4',
-      blockStreet: 'Block B, Acacia Close',
+      id: generateDocId('res'),
+      fullName: 'Adebayo Balogun',
+      phone: '0805 771 2034',
+      houseNumber: 'House 7',
+      blockStreet: 'Block A, Palm Close',
       apartmentType: '3 Bedroom Apartment',
-      email: 'amina.bello@example.ng',
+      email: 'a.balogun@example.ng',
       dateRegistered: '2026-02-04',
     },
     {
-      id: 'res_sample_3',
-      fullName: 'Oluwaseun Adeyemi',
-      phone: '0812 770 3319',
-      houseNumber: 'House 19',
-      blockStreet: 'Block A, Palm Avenue',
-      apartmentType: '2 Bedroom Apartment',
-      email: 'seun.adeyemi@example.ng',
+      id: generateDocId('res'),
+      fullName: 'Ngozi Eze',
+      phone: '0809 224 5109',
+      houseNumber: 'House 11',
+      blockStreet: 'Block B, Cedar Crescent',
+      apartmentType: 'Bungalow',
+      email: 'ngozi.eze@example.ng',
       dateRegistered: '2026-03-18',
     },
     {
-      id: 'res_sample_4',
-      fullName: 'Ngozi Eze',
-      phone: '0706 558 1902',
-      houseNumber: 'House 7',
-      blockStreet: 'Block C, Cedar Crescent',
-      apartmentType: 'Bungalow',
-      email: '',
+      id: generateDocId('res'),
+      fullName: 'Ibrahim Musa',
+      phone: '0802 910 3345',
+      houseNumber: 'House 15',
+      blockStreet: 'Block C, Acacia Drive',
+      apartmentType: '2 Bedroom Apartment',
+      email: 'i.musa@example.ng',
       dateRegistered: '2026-05-22',
     },
     {
-      id: 'res_sample_5',
-      fullName: 'Ibrahim Danjuma',
-      phone: '0805 634 9021',
-      houseNumber: 'House 15',
-      blockStreet: 'Block B, Acacia Close',
-      apartmentType: 'Self Contained',
-      email: 'ibrahim.d@example.ng',
+      id: generateDocId('res'),
+      fullName: 'Funke Adeyemi',
+      phone: '0813 608 7721',
+      houseNumber: 'House 19',
+      blockStreet: 'Block C, Acacia Drive',
+      apartmentType: '1 Bedroom Apartment',
+      email: 'funke.adeyemi@example.ng',
       dateRegistered: '2026-08-14',
     },
   ];
@@ -691,70 +1303,72 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
       email: r.email,
       dateRegistered: r.dateRegistered,
       createdByUid: user.uid,
+      approvalStatus: 'approved',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   }
 
-  const secTarget = settings.securityDuesTarget || 60000;
-  const devTarget = settings.developmentFeeTarget || 40000;
-  const roadTarget = settings.roadLevyTarget || 25000;
-
   const samplePayments = [
     {
-      id: 'pay_sample_1',
+      id: generateDocId('pay'),
       resident: sampleResidents[0],
-      receiptNumber: `${prefix}-2026-0001`,
+      receiptNumber: `${prefix}-2027-0001`,
       category: 'Security Dues' as PaymentCategory,
-      amount: secTarget,
-      paymentDate: '2026-11-12',
+      amount: 60000,
+      paymentDate: '2027-01-12',
       paymentMethod: 'Bank Transfer' as PaymentMethod,
-      transactionRef: 'TRF-8841209',
-      remarks: 'Full annual security dues settled',
+      transactionRef: 'NIP-984120045',
+      paymentPeriod: 'January 2027',
+      remarks: 'Full security dues settled',
     },
     {
-      id: 'pay_sample_2',
+      id: generateDocId('pay'),
       resident: sampleResidents[0],
-      receiptNumber: `${prefix}-2026-0002`,
+      receiptNumber: `${prefix}-2027-0002`,
       category: 'Development Fee' as PaymentCategory,
-      amount: devTarget,
-      paymentDate: '2026-11-15',
+      amount: 40000,
+      paymentDate: '2027-01-15',
       paymentMethod: 'Bank Transfer' as PaymentMethod,
-      transactionRef: 'TRF-8849102',
-      remarks: 'Full annual development levy',
+      transactionRef: 'NIP-984190112',
+      paymentPeriod: 'One-Off',
+      remarks: 'Estate gatehouse upgrade',
     },
     {
-      id: 'pay_sample_3',
-      resident: sampleResidents[0],
-      receiptNumber: `${prefix}-2026-0003`,
-      category: 'Road Levy' as PaymentCategory,
-      amount: roadTarget,
-      paymentDate: '2026-11-18',
-      paymentMethod: 'Bank Transfer' as PaymentMethod,
-      transactionRef: 'TRF-8853014',
-      remarks: 'Full annual road maintenance levy',
-    },
-    {
-      id: 'pay_sample_4',
+      id: generateDocId('pay'),
       resident: sampleResidents[1],
-      receiptNumber: `${prefix}-2026-0004`,
+      receiptNumber: `${prefix}-2027-0003`,
       category: 'Security Dues' as PaymentCategory,
-      amount: secTarget,
-      paymentDate: '2026-11-28',
+      amount: 60000,
+      paymentDate: '2027-01-18',
       paymentMethod: 'POS' as PaymentMethod,
-      transactionRef: 'POS-409182',
-      remarks: 'Paid at estate gate office',
+      transactionRef: 'POS-441082',
+      paymentPeriod: 'January 2027',
+      remarks: 'Settled at estate office',
     },
     {
-      id: 'pay_sample_5',
-      resident: sampleResidents[2],
-      receiptNumber: `${prefix}-2026-0005`,
-      category: 'Security Dues' as PaymentCategory,
-      amount: Math.round(secTarget / 2),
-      paymentDate: '2026-12-03',
+      id: generateDocId('pay'),
+      resident: sampleResidents[1],
+      receiptNumber: `${prefix}-2027-0004`,
+      category: 'Development Fee' as PaymentCategory,
+      amount: 20000,
+      paymentDate: '2027-01-28',
       paymentMethod: 'Cash' as PaymentMethod,
       transactionRef: '',
-      remarks: 'First installment (50%)',
+      paymentPeriod: 'One-Off',
+      remarks: 'Part payment (balance pending)',
+    },
+    {
+      id: generateDocId('pay'),
+      resident: sampleResidents[2],
+      receiptNumber: `${prefix}-2027-0005`,
+      category: 'Security Dues' as PaymentCategory,
+      amount: 30000,
+      paymentDate: '2027-02-03',
+      paymentMethod: 'Bank Transfer' as PaymentMethod,
+      transactionRef: 'NIP-992014518',
+      paymentPeriod: 'January 2027, February 2027',
+      remarks: 'First two months paid',
     },
   ];
 
@@ -770,12 +1384,27 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
       paymentDate: p.paymentDate,
       paymentMethod: p.paymentMethod,
       transactionRef: p.transactionRef,
-      paymentPeriod: period,
+      paymentPeriod: p.paymentPeriod || period,
       remarks: p.remarks,
       recordedByUid: user.uid,
       recordedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+
+    const logId = generateDocId('log');
+    batch.set(doc(db, 'auditLogs', logId), {
+      action: 'CREATE',
+      paymentId: p.id,
+      receiptNumber: p.receiptNumber,
+      residentId: p.resident.id,
+      residentName: p.resident.fullName,
+      summary: `Initial sample record: ${p.category} ₦${p.amount.toLocaleString('en-NG')}.`,
+      newAmount: p.amount,
+      newCategory: p.category,
+      performedByUid: user.uid,
+      performedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
+      createdAt: serverTimestamp(),
     });
   }
 
@@ -787,6 +1416,6 @@ export async function seedSampleEstateData(user: User, settings: EstateSettings)
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'sample_seed');
+    handleFirestoreError(err, OperationType.WRITE, 'seedSampleEstateData');
   }
 }

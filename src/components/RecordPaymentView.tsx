@@ -447,60 +447,101 @@ export function RecordPaymentView({
         </div>
 
         {/* Payment Method & Period */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-neutral-700 mb-1.5">
-              Payment Method *
-            </label>
-            <select
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-              className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
-            >
-              <option value="Bank Transfer">Bank Transfer</option>
-              <option value="Cash">Cash</option>
-              <option value="POS">POS</option>
-            </select>
-          </div>
+        {category === 'Security Dues' ? (
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                Payment Months (Monthly — Select One or More) *
+              </label>
+              <PaymentPeriodSelect
+                key={category}
+                mode="monthly"
+                value={paymentPeriod}
+                onChange={setPaymentPeriod}
+                activePeriod={settings.activePeriod}
+              />
+            </div>
 
-          <div>
-            <label className="block text-xs font-medium text-neutral-700 mb-1.5">
-              {category === 'Security Dues'
-                ? 'Payment Period (Monthly) *'
-                : category === 'Development Fee'
-                ? 'Payment Schedule (One-Off)'
-                : 'Payment Period (Annually) *'}
-            </label>
-            <PaymentPeriodSelect
-              key={category}
-              mode={
-                category === 'Security Dues'
-                  ? 'monthly'
-                  : category === 'Development Fee'
-                  ? 'one-off'
-                  : 'annual'
-              }
-              value={paymentPeriod}
-              onChange={setPaymentPeriod}
-              activePeriod={settings.activePeriod}
-            />
-          </div>
-        </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Payment Method *
+                </label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
+                >
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cash">Cash</option>
+                  <option value="POS">POS</option>
+                </select>
+              </div>
 
-        {/* Transaction Reference */}
-        <div>
-          <label className="block text-xs font-medium text-neutral-700 mb-1.5">
-            Transaction Reference (Optional)
-          </label>
-          <input
-            type="text"
-            maxLength={FIELD_LIMITS.transactionRefMax}
-            value={transactionRef}
-            onChange={(e) => setTransactionRef(e.target.value)}
-            placeholder="e.g. NIP-094823110 or POS Slip ID"
-            className="w-full px-3.5 py-2.5 text-sm font-mono-num border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
-          />
-        </div>
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Transaction Reference (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={FIELD_LIMITS.transactionRefMax}
+                  value={transactionRef}
+                  onChange={(e) => setTransactionRef(e.target.value)}
+                  placeholder="e.g. NIP-094823110 or POS Slip ID"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono-num border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Payment Method *
+                </label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
+                >
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cash">Cash</option>
+                  <option value="POS">POS</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  {category === 'Development Fee'
+                    ? 'Payment Schedule (One-Off)'
+                    : 'Payment Period (Annually) *'}
+                </label>
+                <PaymentPeriodSelect
+                  key={category}
+                  mode={category === 'Development Fee' ? 'one-off' : 'annual'}
+                  value={paymentPeriod}
+                  onChange={setPaymentPeriod}
+                  activePeriod={settings.activePeriod}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                Transaction Reference (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={FIELD_LIMITS.transactionRefMax}
+                value={transactionRef}
+                onChange={(e) => setTransactionRef(e.target.value)}
+                placeholder="e.g. NIP-094823110 or POS Slip ID"
+                className="w-full px-3.5 py-2.5 text-sm font-mono-num border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D2E]/20 focus:border-[#0F3D2E]"
+              />
+            </div>
+          </>
+        )}
 
         {/* Remarks */}
         <div>

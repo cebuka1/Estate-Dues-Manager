@@ -1,13 +1,15 @@
 import type { EstateSettings, PaymentRecord, PaymentStatus, Resident, ResidentDuesSummary } from '../types/estate';
 
 export const DEFAULT_ESTATE_SETTINGS: EstateSettings = {
-  estateName: 'Emerald Gardens Estate',
-  estateAddress: 'Plot 14, Lekki-Epe Expressway, Lagos',
+  estateName: 'GOODNESS ESTATE OKE-IRA LAGOS',
+  estateAddress: 'Oke-Ira, Lagos',
   activePeriod: 'January–December 2027',
   securityDuesTarget: 60000,
   developmentFeeTarget: 40000,
   roadLevyTarget: 25000,
   receiptPrefix: 'EGE',
+  selfRegistrationEnabled: false,
+  selfRegistrationCode: '',
 };
 
 // Synchronized validation constants matching firebase-blueprint.json
@@ -17,6 +19,7 @@ export const FIELD_LIMITS = {
   estateAddressMax: 200,
   activePeriodMin: 2,
   activePeriodMax: 60,
+  paymentPeriodMax: 500,
   receiptPrefixMin: 2,
   receiptPrefixMax: 12,
   receiptPrefixPattern: /^[A-Z0-9-]+$/,
@@ -29,10 +32,16 @@ export const FIELD_LIMITS = {
   blockStreetMin: 1,
   blockStreetMax: 80,
   apartmentTypeMax: 60,
+  householdSizeMin: 1,
+  householdSizeMax: 50,
+  householdMembersMaxCount: 20,
+  householdMemberEntryMax: 160,
+  householdMemberNameMax: 100,
   emailMax: 120,
   datePattern: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   transactionRefMax: 80,
   remarksMax: 300,
+  registrationCodeMax: 40,
   maxAmount: 1000000000,
 };
 
@@ -108,7 +117,19 @@ const MONTH_INDEX_MAP: Record<string, number> = {
   december: 11,
 };
 
-function getPeriodSortKey(period: string): number {
+export function isResidentApproved(resident: Resident): boolean {
+  return !resident.approvalStatus || resident.approvalStatus === 'approved';
+}
+
+export function splitPaymentPeriods(periodStr: string | undefined): string[] {
+  if (!periodStr) return [];
+  return periodStr
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+export function getPeriodSortKey(period: string): number {
   const match = period.trim().match(/^([A-Za-z]+)\s+(\d{4})$/);
   if (match) {
     const mIdx = MONTH_INDEX_MAP[match[1].toLowerCase()];
@@ -133,8 +154,11 @@ export function computeResidentSummaries(
 
   const paymentsByResident = new Map<string, PaymentRecord[]>();
   for (const p of payments) {
-    if (hasExplicitPeriodFilter && p.paymentPeriod !== periodFilter) {
-      continue;
+    if (hasExplicitPeriodFilter && periodFilter) {
+      const periodParts = splitPaymentPeriods(p.paymentPeriod);
+      if (p.paymentPeriod !== periodFilter && !periodParts.includes(periodFilter)) {
+        continue;
+      }
     }
     const list = paymentsByResident.get(p.residentId) || [];
     list.push(p);
@@ -151,16 +175,22 @@ export function computeResidentSummaries(
     const otherPeriodSet = new Set<string>();
 
     for (const p of resPayments) {
-      const trimmedPeriod = p.paymentPeriod?.trim();
+      const periodParts = splitPaymentPeriods(p.paymentPeriod);
       if (p.category === 'Security Dues') {
         securityPaid += p.amount;
-        if (trimmedPeriod) securityPeriodSet.add(trimmedPeriod);
+        for (const part of periodParts) {
+          securityPeriodSet.add(part);
+        }
       } else if (p.category === 'Development Fee') {
         developmentPaid += p.amount;
-        if (trimmedPeriod) otherPeriodSet.add(trimmedPeriod);
+        for (const part of periodParts) {
+          otherPeriodSet.add(part);
+        }
       } else if (p.category === 'Road Levy') {
         roadLevyPaid += p.amount;
-        if (trimmedPeriod) otherPeriodSet.add(trimmedPeriod);
+        for (const part of periodParts) {
+          otherPeriodSet.add(part);
+        }
       }
       if (!lastPaymentDate || p.paymentDate > lastPaymentDate) {
         lastPaymentDate = p.paymentDate;

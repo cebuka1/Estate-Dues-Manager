@@ -2,6 +2,13 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  EmailAuthProvider,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile,
+  linkWithCredential,
   signInWithPopup,
   signOut,
   onAuthStateChanged,
@@ -84,4 +91,16 @@ export async function testConnection(): Promise<void> {
 
 testConnection();
 
-export { signInWithPopup, signOut, onAuthStateChanged, type User };
+export {
+  EmailAuthProvider,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile,
+  linkWithCredential,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+  type User,
+};

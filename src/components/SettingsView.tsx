@@ -1,5 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, Database, Download, Shield, Trash2, UserPlus } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Database,
+  Download,
+  Eye,
+  Shield,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import type {
   AdminInvite,
   AdminUser,
@@ -18,6 +30,7 @@ import {
 import { FIELD_LIMITS, formatTimestampDisplay, getTodayISODate } from '../lib/formatters';
 import { downloadJsonBackup, exportToCsv } from '../lib/exportUtils';
 import { PaymentPeriodSelect } from './PaymentPeriodSelect';
+import { ResidentSelfRegisterForm } from './ResidentSelfRegisterForm';
 
 interface SettingsViewProps {
   settings: EstateSettings;
@@ -49,9 +62,41 @@ export function SettingsView({
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviting, setInviting] = useState(false);
 
+  const [savingSelfReg, setSavingSelfReg] = useState(false);
+  const [selfRegSaved, setSelfRegSaved] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+
   useEffect(() => {
     setForm(settings);
   }, [settings]);
+
+  const selfRegistrationLink =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?register=resident`
+      : '/?register=resident';
+
+  const handleSaveSelfRegistration = async (nextForm: EstateSettings) => {
+    setSavingSelfReg(true);
+    setSelfRegSaved(false);
+    try {
+      await saveEstateSettings(nextForm);
+      setSelfRegSaved(true);
+      setTimeout(() => setSelfRegSaved(false), 3000);
+    } finally {
+      setSavingSelfReg(false);
+    }
+  };
+
+  const handleCopyRegistrationLink = async () => {
+    try {
+      await navigator.clipboard.writeText(selfRegistrationLink);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2500);
+    } catch {
+      // Fallback ignored if clipboard blocked
+    }
+  };
 
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
@@ -266,6 +311,125 @@ export function SettingsView({
         </form>
       </section>
 
+      {/* Resident Self-Registration */}
+      <section className="bg-white border border-neutral-200 rounded-xl p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-[#0F3D2E]" />
+            <h2 className="text-base font-semibold text-neutral-900">
+              Resident Self-Registration
+            </h2>
+          </div>
+          {selfRegSaved && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+              <CheckCircle2 className="w-4 h-4" />
+              Self-registration updated
+            </span>
+          )}
+        </div>
+
+        <p className="text-sm text-neutral-600">
+          Allow residents to register their household, view their personal dues dashboard, submit payment updates, and download PDF receipts. All self-registrations and resident payment updates require administrator approval before taking effect.
+        </p>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-[#F6F9F7] border border-neutral-200 rounded-lg">
+          <div>
+            <p className="text-sm font-semibold text-neutral-900">
+              Enable Resident Self-Registration
+            </p>
+            <p className="text-xs text-neutral-600 mt-0.5">
+              {form.selfRegistrationEnabled
+                ? 'Open — Residents with the link can verify with Google and submit their household details.'
+                : 'Off — Only administrators can register new residents.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(form.selfRegistrationEnabled)}
+            disabled={savingSelfReg}
+            onClick={() => {
+              const next = {
+                ...form,
+                selfRegistrationEnabled: !form.selfRegistrationEnabled,
+              };
+              setForm(next);
+              handleSaveSelfRegistration(next);
+            }}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+              form.selfRegistrationEnabled ? 'bg-[#0F3D2E]' : 'bg-neutral-300'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                form.selfRegistrationEnabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+          <div>
+            <label className="block text-xs font-medium text-neutral-700 mb-1">
+              Estate Registration Code (Optional)
+            </label>
+            <input
+              type="text"
+              maxLength={FIELD_LIMITS.registrationCodeMax}
+              value={form.selfRegistrationCode || ''}
+              onChange={(e) => setForm({ ...form, selfRegistrationCode: e.target.value })}
+              placeholder="e.g. EGE2027 (leave blank for no code)"
+              className="w-full px-3.5 py-2 text-sm font-mono-num border border-neutral-300 rounded-lg"
+            />
+            <p className="text-[11px] text-neutral-500 mt-1">
+              If set, residents must enter this code before submitting their registration.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 sm:pb-5">
+            <button
+              type="button"
+              disabled={savingSelfReg}
+              onClick={() => handleSaveSelfRegistration(form)}
+              className="px-4 py-2 text-xs font-medium text-white bg-[#0F3D2E] hover:bg-[#14532D] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              {savingSelfReg ? 'Saving...' : 'Save Access Code'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-neutral-800 bg-white border border-neutral-300 hover:bg-neutral-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              Preview Form
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+          <label className="block text-xs font-medium text-neutral-700">
+            Shareable Resident Self-Registration Link
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              readOnly
+              value={selfRegistrationLink}
+              onClick={(e) => (e.target as HTMLInputElement).select()}
+              className="flex-1 px-3.5 py-2 text-xs font-mono-num bg-neutral-50 border border-neutral-300 rounded-lg text-neutral-700"
+            />
+            <button
+              type="button"
+              onClick={handleCopyRegistrationLink}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-[#0F3D2E] bg-[#F6F9F7] border border-[#0F3D2E]/30 hover:bg-emerald-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {linkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {linkCopied ? 'Link Copied' : 'Copy Link'}
+            </button>
+          </div>
+        </div>
+      </section>
+
       {/* Authorized Administrators */}
       <section className="bg-white border border-neutral-200 rounded-xl p-6 space-y-5">
         <div className="flex items-center gap-2">
@@ -440,6 +604,48 @@ export function SettingsView({
           </div>
         )}
       </section>
+
+      {/* Preview Self-Registration Modal */}
+      {previewOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="max-w-lg w-full space-y-3 my-auto">
+            <div className="flex items-center justify-between px-4 py-2.5 bg-white border border-neutral-200 rounded-xl">
+              <span className="text-xs font-medium text-neutral-700">
+                Resident Self-Registration Form Preview
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                className="p-1 text-neutral-500 hover:text-neutral-900 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ResidentSelfRegisterForm
+              user={user}
+              config={{
+                enabled: Boolean(form.selfRegistrationEnabled),
+                estateName: form.estateName,
+                estateAddress: form.estateAddress,
+                activePeriod: form.activePeriod,
+                securityDuesTarget: form.securityDuesTarget,
+                developmentFeeTarget: form.developmentFeeTarget,
+                roadLevyTarget: form.roadLevyTarget,
+                receiptPrefix: form.receiptPrefix,
+                requireCode: Boolean(form.selfRegistrationCode?.trim()),
+              }}
+              existingResident={null}
+              onRegistered={() => setPreviewOpen(false)}
+              onSignOut={() => setPreviewOpen(false)}
+              previewMode
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

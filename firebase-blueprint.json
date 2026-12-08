@@ -41,6 +41,15 @@
           "pattern": "^[A-Z0-9\\-]+$",
           "description": "Prefix used for generated payment receipt numbers."
         },
+        "selfRegistrationEnabled": {
+          "type": "boolean",
+          "description": "Whether residents can register their own household on the portal."
+        },
+        "selfRegistrationCode": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional access code required for resident self-registration."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -92,6 +101,19 @@
           "maxLength": 60,
           "description": "Type of apartment or housing unit (e.g., Duplex, 1 Bedroom Apartment, Bungalow)."
         },
+        "occupancyType": {
+          "type": "string",
+          "enum": ["Landlord", "Tenant"],
+          "description": "Whether the resident is a Landlord or Tenant."
+        },
+        "householdSize": {
+          "type": "number",
+          "description": "Total number of people living in the household."
+        },
+        "householdMembers": {
+          "type": "array",
+          "description": "List of household member names and relationships."
+        },
         "email": {
           "type": "string",
           "maxLength": 120,
@@ -109,7 +131,21 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID of the administrator who registered the resident."
+          "description": "UID of the administrator or resident who registered the resident."
+        },
+        "selfRegistered": {
+          "type": "boolean",
+          "description": "Whether the resident registered via self-registration."
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Admin approval status for self-registered residents."
+        },
+        "registrationCode": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional estate registration code supplied during self-registration."
         },
         "createdAt": {
           "type": "string",
@@ -145,6 +181,13 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Document ID of the paying resident."
+        },
+        "residentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional Firebase UID of the resident for self-service receipt viewing."
         },
         "residentName": {
           "type": "string",
@@ -200,8 +243,8 @@
         "paymentPeriod": {
           "type": "string",
           "minLength": 2,
-          "maxLength": 60,
-          "description": "Billing period covered by this payment."
+          "maxLength": 500,
+          "description": "Billing period or comma-separated months covered by this payment."
         },
         "remarks": {
           "type": "string",
@@ -420,6 +463,194 @@
         }
       },
       "required": ["lastSequence", "updatedAt"]
+    },
+    "PublicRegistrationConfig": {
+      "title": "PublicRegistrationConfig",
+      "description": "Non-sensitive public configuration including self-registration availability and published estate dues schedule.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether resident self-registration is currently open."
+        },
+        "estateName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Public estate name displayed on the registration page."
+        },
+        "estateAddress": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Estate address printed on official receipts."
+        },
+        "activePeriod": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Active billing period label."
+        },
+        "securityDuesTarget": {
+          "type": "number",
+          "description": "Published Security Dues target in NGN."
+        },
+        "developmentFeeTarget": {
+          "type": "number",
+          "description": "Published Development Fee target in NGN."
+        },
+        "roadLevyTarget": {
+          "type": "number",
+          "description": "Published Road Levy target in NGN."
+        },
+        "receiptPrefix": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 12,
+          "description": "Published receipt prefix."
+        },
+        "requireCode": {
+          "type": "boolean",
+          "description": "Whether an estate registration code is required."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["enabled", "estateName", "requireCode", "updatedAt"]
+    },
+    "PaymentSubmission": {
+      "title": "PaymentSubmission",
+      "description": "Resident-submitted payment entry or update request pending estate administrator approval.",
+      "type": "object",
+      "properties": {
+        "residentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Resident document ID."
+        },
+        "residentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the submitting resident."
+        },
+        "residentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Resident full name."
+        },
+        "houseNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "House number."
+        },
+        "blockStreet": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Block or street."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Security Dues", "Development Fee", "Road Levy"],
+          "description": "Payment category."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Amount paid in Nigerian Naira."
+        },
+        "paymentDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Date of payment."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Bank Transfer", "Cash", "POS"],
+          "description": "Payment method."
+        },
+        "transactionRef": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional transaction reference."
+        },
+        "paymentPeriod": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 500,
+          "description": "Period or months covered."
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional resident remarks."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Admin review status."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional note from administrator."
+        },
+        "approvedPaymentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Approved payment document ID."
+        },
+        "approvedReceiptNumber": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Generated official receipt number upon approval."
+        },
+        "replacesPaymentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional existing payment ID when requesting an update to an approved payment."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update timestamp."
+        }
+      },
+      "required": [
+        "residentId",
+        "residentUid",
+        "residentName",
+        "houseNumber",
+        "blockStreet",
+        "category",
+        "amount",
+        "paymentDate",
+        "paymentMethod",
+        "transactionRef",
+        "paymentPeriod",
+        "remarks",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -427,9 +658,17 @@
       "schema": { "$ref": "#/entities/EstateSettings" },
       "description": "Estate profile and dues configuration."
     },
+    "/publicConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PublicRegistrationConfig" },
+      "description": "Publicly readable resident self-registration toggle and published estate dues targets."
+    },
     "/residents/{residentId}": {
       "schema": { "$ref": "#/entities/Resident" },
       "description": "Registered residential estate households."
+    },
+    "/paymentSubmissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/PaymentSubmission" },
+      "description": "Resident-submitted payment entries and update requests awaiting administrator approval."
     },
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/Payment" },

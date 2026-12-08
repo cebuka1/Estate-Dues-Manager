@@ -52,7 +52,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'estateName', 'estateAddress', 'activePeriod',
-          'securityDuesTarget', 'developmentFeeTarget', 'roadLevyTarget', 'receiptPrefix', 'updatedAt'
+          'securityDuesTarget', 'developmentFeeTarget', 'roadLevyTarget', 'receiptPrefix',
+          'selfRegistrationEnabled', 'selfRegistrationCode', 'updatedAt'
         ]) &&
         data.estateName is string && data.estateName.size() >= 2 && data.estateName.size() <= 120 &&
         data.estateAddress is string && data.estateAddress.size() <= 200 &&
@@ -62,7 +63,48 @@ service cloud.firestore {
         (!('roadLevyTarget' in data) || (data.roadLevyTarget is number && data.roadLevyTarget >= 0 && data.roadLevyTarget <= 100000000)) &&
         data.receiptPrefix is string && data.receiptPrefix.size() >= 2 && data.receiptPrefix.size() <= 12 &&
         data.receiptPrefix.matches('^[A-Z0-9\\-]+$') &&
+        (!('selfRegistrationEnabled' in data) || data.selfRegistrationEnabled is bool) &&
+        (!('selfRegistrationCode' in data) || (data.selfRegistrationCode is string && data.selfRegistrationCode.size() <= 40)) &&
         data.updatedAt == request.time;
+    }
+
+    function isValidPublicRegistrationConfig(data) {
+      return data.keys().hasAll(['enabled', 'estateName', 'requireCode', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'enabled', 'estateName', 'estateAddress', 'activePeriod',
+          'securityDuesTarget', 'developmentFeeTarget', 'roadLevyTarget',
+          'receiptPrefix', 'requireCode', 'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        data.estateName is string && data.estateName.size() >= 2 && data.estateName.size() <= 120 &&
+        (!('estateAddress' in data) || (data.estateAddress is string && data.estateAddress.size() <= 200)) &&
+        (!('activePeriod' in data) || (data.activePeriod is string && data.activePeriod.size() >= 2 && data.activePeriod.size() <= 60)) &&
+        (!('securityDuesTarget' in data) || (data.securityDuesTarget is number && data.securityDuesTarget >= 0 && data.securityDuesTarget <= 100000000)) &&
+        (!('developmentFeeTarget' in data) || (data.developmentFeeTarget is number && data.developmentFeeTarget >= 0 && data.developmentFeeTarget <= 100000000)) &&
+        (!('roadLevyTarget' in data) || (data.roadLevyTarget is number && data.roadLevyTarget >= 0 && data.roadLevyTarget <= 100000000)) &&
+        (!('receiptPrefix' in data) || (data.receiptPrefix is string && data.receiptPrefix.size() >= 2 && data.receiptPrefix.size() <= 12)) &&
+        data.requireCode is bool &&
+        data.updatedAt == request.time;
+    }
+
+    function isSelfRegistrationAllowed(data) {
+      return exists(/databases/$(database)/documents/settings/estate) &&
+        ('selfRegistrationEnabled' in get(/databases/$(database)/documents/settings/estate).data) &&
+        get(/databases/$(database)/documents/settings/estate).data.selfRegistrationEnabled == true &&
+        (
+          !('selfRegistrationCode' in get(/databases/$(database)/documents/settings/estate).data) ||
+          get(/databases/$(database)/documents/settings/estate).data.selfRegistrationCode == '' ||
+          (('registrationCode' in data) && data.registrationCode == get(/databases/$(database)/documents/settings/estate).data.selfRegistrationCode)
+        );
+    }
+
+    function isApprovedResidentOwner(residentId) {
+      return exists(/databases/$(database)/documents/residents/$(residentId)) &&
+        get(/databases/$(database)/documents/residents/$(residentId)).data.createdByUid == request.auth.uid &&
+        (
+          !('approvalStatus' in get(/databases/$(database)/documents/residents/$(residentId)).data) ||
+          get(/databases/$(database)/documents/residents/$(residentId)).data.approvalStatus == 'approved'
+        );
     }
 
     function isValidResident(data) {
@@ -72,16 +114,24 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'fullName', 'phone', 'houseNumber', 'blockStreet', 'apartmentType',
-          'email', 'dateRegistered', 'createdByUid', 'createdAt', 'updatedAt'
+          'occupancyType', 'householdSize', 'householdMembers',
+          'email', 'dateRegistered', 'createdByUid', 'selfRegistered', 'approvalStatus', 'registrationCode',
+          'createdAt', 'updatedAt'
         ]) &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
         data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 30 &&
         data.houseNumber is string && data.houseNumber.size() >= 1 && data.houseNumber.size() <= 40 &&
         data.blockStreet is string && data.blockStreet.size() >= 1 && data.blockStreet.size() <= 80 &&
         (!('apartmentType' in data) || (data.apartmentType is string && data.apartmentType.size() >= 1 && data.apartmentType.size() <= 60)) &&
+        (!('occupancyType' in data) || data.occupancyType in ['Landlord', 'Tenant']) &&
+        (!('householdSize' in data) || (data.householdSize is number && data.householdSize >= 1 && data.householdSize <= 50)) &&
+        (!('householdMembers' in data) || (data.householdMembers is list && data.householdMembers.size() <= 20 && (data.householdMembers.size() == 0 || (data.householdMembers[0] is string && data.householdMembers[0].size() <= 160)))) &&
         data.email is string && data.email.size() <= 120 &&
         isValidDateStr(data.dateRegistered) &&
         isValidId(data.createdByUid) &&
+        (!('selfRegistered' in data) || data.selfRegistered is bool) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
+        (!('registrationCode' in data) || (data.registrationCode is string && data.registrationCode.size() <= 40)) &&
         data.createdAt is timestamp &&
         data.updatedAt == request.time;
     }
@@ -94,12 +144,13 @@ service cloud.firestore {
           'recordedByUid', 'recordedByEmail', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'residentId', 'residentName', 'houseNumber', 'blockStreet',
+          'residentId', 'residentUid', 'residentName', 'houseNumber', 'blockStreet',
           'receiptNumber', 'category', 'amount', 'paymentDate',
           'paymentMethod', 'transactionRef', 'paymentPeriod', 'remarks',
           'recordedByUid', 'recordedByEmail', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.residentId) &&
+        (!('residentUid' in data) || isValidId(data.residentUid)) &&
         data.residentName is string && data.residentName.size() >= 2 && data.residentName.size() <= 120 &&
         data.houseNumber is string && data.houseNumber.size() >= 1 && data.houseNumber.size() <= 40 &&
         data.blockStreet is string && data.blockStreet.size() >= 1 && data.blockStreet.size() <= 80 &&
@@ -110,10 +161,44 @@ service cloud.firestore {
         isValidDateStr(data.paymentDate) &&
         data.paymentMethod in ['Bank Transfer', 'Cash', 'POS'] &&
         data.transactionRef is string && data.transactionRef.size() <= 80 &&
-        data.paymentPeriod is string && data.paymentPeriod.size() >= 2 && data.paymentPeriod.size() <= 60 &&
+        data.paymentPeriod is string && data.paymentPeriod.size() >= 2 && data.paymentPeriod.size() <= 500 &&
         data.remarks is string && data.remarks.size() <= 300 &&
         isValidId(data.recordedByUid) &&
         data.recordedByEmail is string && data.recordedByEmail.size() >= 3 && data.recordedByEmail.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidPaymentSubmission(data) {
+      return data.keys().hasAll([
+          'residentId', 'residentUid', 'residentName', 'houseNumber', 'blockStreet',
+          'category', 'amount', 'paymentDate', 'paymentMethod', 'transactionRef',
+          'paymentPeriod', 'remarks', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'residentId', 'residentUid', 'residentName', 'houseNumber', 'blockStreet',
+          'category', 'amount', 'paymentDate', 'paymentMethod', 'transactionRef',
+          'paymentPeriod', 'remarks', 'status', 'adminNote',
+          'approvedPaymentId', 'approvedReceiptNumber', 'replacesPaymentId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.residentId) &&
+        isValidId(data.residentUid) &&
+        data.residentName is string && data.residentName.size() >= 2 && data.residentName.size() <= 120 &&
+        data.houseNumber is string && data.houseNumber.size() >= 1 && data.houseNumber.size() <= 40 &&
+        data.blockStreet is string && data.blockStreet.size() >= 1 && data.blockStreet.size() <= 80 &&
+        data.category in ['Security Dues', 'Development Fee', 'Road Levy'] &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
+        isValidDateStr(data.paymentDate) &&
+        data.paymentMethod in ['Bank Transfer', 'Cash', 'POS'] &&
+        data.transactionRef is string && data.transactionRef.size() <= 80 &&
+        data.paymentPeriod is string && data.paymentPeriod.size() >= 2 && data.paymentPeriod.size() <= 500 &&
+        data.remarks is string && data.remarks.size() <= 300 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+        (!('approvedPaymentId' in data) || isValidId(data.approvedPaymentId)) &&
+        (!('approvedReceiptNumber' in data) || (data.approvedReceiptNumber is string && data.approvedReceiptNumber.size() <= 40)) &&
+        (!('replacesPaymentId' in data) || isValidId(data.replacesPaymentId)) &&
         data.createdAt is timestamp &&
         data.updatedAt == request.time;
     }
@@ -178,31 +263,106 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /publicConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'registration';
+      allow list: if false;
+      allow create, update: if isValidId(configId) && configId == 'registration' &&
+        isValidPublicRegistrationConfig(incoming()) && isAdmin();
+      allow delete: if false;
+    }
+
     match /residents/{residentId} {
-      allow get: if isValidId(residentId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(residentId) &&
+        (isAdmin() || (isVerifiedUser() && existing().createdByUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.createdByUid == request.auth.uid);
       allow create: if isValidId(residentId) &&
         isVerifiedUser() &&
         isValidResident(incoming()) &&
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        isAdmin();
+        (
+          isAdmin() ||
+          (
+            incoming().selfRegistered == true &&
+            incoming().approvalStatus == 'pending' &&
+            isSelfRegistrationAllowed(incoming())
+          )
+        );
       allow update: if isValidId(residentId) &&
         isVerifiedUser() &&
         isValidResident(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'fullName', 'phone', 'houseNumber', 'blockStreet', 'apartmentType',
-          'email', 'dateRegistered', 'updatedAt'
-        ]) &&
-        isAdmin();
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'houseNumber', 'blockStreet', 'apartmentType',
+              'occupancyType', 'householdSize', 'householdMembers',
+              'email', 'dateRegistered', 'approvalStatus', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().createdByUid == request.auth.uid &&
+            existing().approvalStatus != 'approved' &&
+            incoming().selfRegistered == true &&
+            incoming().approvalStatus == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'houseNumber', 'blockStreet', 'apartmentType',
+              'occupancyType', 'householdSize', 'householdMembers',
+              'email', 'approvalStatus', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isValidId(residentId) && isAdmin();
     }
 
+    match /paymentSubmissions/{submissionId} {
+      allow get: if isValidId(submissionId) &&
+        (isAdmin() || (isVerifiedUser() && existing().residentUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.residentUid == request.auth.uid);
+      allow create: if isValidId(submissionId) &&
+        isVerifiedUser() &&
+        isValidPaymentSubmission(incoming()) &&
+        incoming().residentUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        !incoming().keys().hasAny(['approvedPaymentId', 'approvedReceiptNumber', 'adminNote']) &&
+        (isAdmin() || isApprovedResidentOwner(incoming().residentId)) &&
+        (
+          !('replacesPaymentId' in incoming()) ||
+          (
+            exists(/databases/$(database)/documents/payments/$(incoming().replacesPaymentId)) &&
+            get(/databases/$(database)/documents/payments/$(incoming().replacesPaymentId)).data.residentUid == request.auth.uid
+          )
+        );
+      allow update: if isValidId(submissionId) &&
+        isVerifiedUser() &&
+        isValidPaymentSubmission(incoming()) &&
+        incoming().residentId == existing().residentId &&
+        incoming().residentUid == existing().residentUid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().residentUid == request.auth.uid &&
+            existing().status != 'approved' &&
+            incoming().status == 'pending' &&
+            !incoming().keys().hasAny(['approvedPaymentId', 'approvedReceiptNumber', 'adminNote']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'category', 'amount', 'paymentDate', 'paymentMethod',
+              'transactionRef', 'paymentPeriod', 'remarks', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(submissionId) &&
+        (isAdmin() || (isVerifiedUser() && existing().residentUid == request.auth.uid && existing().status != 'approved'));
+    }
+
     match /payments/{paymentId} {
-      allow get: if isValidId(paymentId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(paymentId) &&
+        (isAdmin() || (isVerifiedUser() && ('residentUid' in existing()) && existing().residentUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.residentUid == request.auth.uid);
       allow create: if isValidId(paymentId) &&
         isVerifiedUser() &&
         isValidPayment(incoming()) &&
@@ -221,7 +381,7 @@ service cloud.firestore {
         incoming().recordedByEmail == existing().recordedByEmail &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'residentName', 'houseNumber', 'blockStreet',
+          'residentUid', 'residentName', 'houseNumber', 'blockStreet',
           'category', 'amount', 'paymentDate', 'paymentMethod',
           'transactionRef', 'paymentPeriod', 'remarks', 'updatedAt'
         ]) &&

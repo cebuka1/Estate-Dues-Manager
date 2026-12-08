@@ -1,6 +1,8 @@
 export type PaymentCategory = 'Security Dues' | 'Development Fee' | 'Road Levy';
 export type PaymentMethod = 'Bank Transfer' | 'Cash' | 'POS';
 export type PaymentStatus = 'Paid' | 'Partially Paid' | 'Outstanding';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+export type OccupancyType = 'Landlord' | 'Tenant';
 export type AuditAction = 'CREATE' | 'UPDATE' | 'DELETE';
 
 export type NavSection =
@@ -20,7 +22,21 @@ export interface EstateSettings {
   developmentFeeTarget: number;
   roadLevyTarget: number;
   receiptPrefix: string;
+  selfRegistrationEnabled?: boolean;
+  selfRegistrationCode?: string;
   updatedAt?: unknown;
+}
+
+export interface PublicRegistrationConfig {
+  enabled: boolean;
+  estateName: string;
+  estateAddress: string;
+  activePeriod: string;
+  securityDuesTarget: number;
+  developmentFeeTarget: number;
+  roadLevyTarget: number;
+  receiptPrefix: string;
+  requireCode: boolean;
 }
 
 export const APARTMENT_TYPES = [
@@ -33,6 +49,17 @@ export const APARTMENT_TYPES = [
   'Other',
 ] as const;
 
+export const HOUSEHOLD_RELATIONSHIPS = [
+  'Spouse',
+  'Child',
+  'Parent',
+  'Sibling',
+  'Relative',
+  'Domestic Staff',
+  'Co-Tenant / Flatmate',
+  'Other',
+] as const;
+
 export interface Resident {
   id: string;
   fullName: string;
@@ -40,9 +67,15 @@ export interface Resident {
   houseNumber: string;
   blockStreet: string;
   apartmentType?: string;
+  occupancyType?: OccupancyType;
+  householdSize?: number;
+  householdMembers?: string[];
   email: string;
   dateRegistered: string;
   createdByUid: string;
+  selfRegistered?: boolean;
+  approvalStatus?: ApprovalStatus;
+  registrationCode?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -50,6 +83,7 @@ export interface Resident {
 export interface PaymentRecord {
   id: string;
   residentId: string;
+  residentUid?: string;
   residentName: string;
   houseNumber: string;
   blockStreet: string;
@@ -63,6 +97,29 @@ export interface PaymentRecord {
   remarks: string;
   recordedByUid: string;
   recordedByEmail: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PaymentSubmission {
+  id: string;
+  residentId: string;
+  residentUid: string;
+  residentName: string;
+  houseNumber: string;
+  blockStreet: string;
+  category: PaymentCategory;
+  amount: number;
+  paymentDate: string;
+  paymentMethod: PaymentMethod;
+  transactionRef: string;
+  paymentPeriod: string;
+  remarks: string;
+  status: ApprovalStatus;
+  adminNote?: string;
+  approvedPaymentId?: string;
+  approvedReceiptNumber?: string;
+  replacesPaymentId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

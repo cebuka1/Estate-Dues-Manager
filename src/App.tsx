@@ -29,9 +29,14 @@ import {
   subscribeAuditLogs,
   subscribeEstateSettings,
   subscribePayments,
+  subscribePaymentSubmissions,
   subscribeResidents,
 } from './lib/estateService';
-import { computeResidentSummaries, DEFAULT_ESTATE_SETTINGS } from './lib/formatters';
+import {
+  computeResidentSummaries,
+  DEFAULT_ESTATE_SETTINGS,
+  isResidentApproved,
+} from './lib/formatters';
 import type {
   AdminInvite,
   AdminUser,
@@ -39,6 +44,7 @@ import type {
   EstateSettings,
   NavSection,
   PaymentRecord,
+  PaymentSubmission,
   Resident,
 } from './types/estate';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -71,6 +77,7 @@ function EstateDuesApp() {
   const [user, setUser] = useState<User | null>(null);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authRefreshTick, setAuthRefreshTick] = useState(0);
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -78,6 +85,7 @@ function EstateDuesApp() {
   const [settings, setSettings] = useState<EstateSettings>(DEFAULT_ESTATE_SETTINGS);
   const [residents, setResidents] = useState<Resident[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [paymentSubmissions, setPaymentSubmissions] = useState<PaymentSubmission[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [admins, setAdmins] = useState<AdminUser[]>([]);
   const [invites, setInvites] = useState<AdminInvite[]>([]);
@@ -87,6 +95,7 @@ function EstateDuesApp() {
 
   const [preselectedResidentId, setPreselectedResidentId] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<PaymentRecord | null>(null);
+  const [focusApprovalsTrigger, setFocusApprovalsTrigger] = useState(0);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
@@ -156,6 +165,10 @@ function EstateDuesApp() {
       markReady();
     }, handleErr);
 
+    const unsubSubmissions = subscribePaymentSubmissions((list) => {
+      setPaymentSubmissions(list);
+    }, handleErr);
+
     const unsubLogs = subscribeAuditLogs((logs) => {
       setAuditLogs(logs);
     }, handleErr);
@@ -169,14 +182,30 @@ function EstateDuesApp() {
       unsubSettings();
       unsubResidents();
       unsubPayments();
+      unsubSubmissions();
       unsubLogs();
       unsubAdmins();
     };
   }, [authReady, user, isAuthorized]);
 
+  const approvedResidents = useMemo(
+    () => residents.filter(isResidentApproved),
+    [residents]
+  );
+
+  const pendingResidentsCount = useMemo(
+    () => residents.filter((r) => r.approvalStatus === 'pending').length,
+    [residents]
+  );
+
+  const pendingSubmissionsCount = useMemo(
+    () => paymentSubmissions.filter((s) => s.status === 'pending').length,
+    [paymentSubmissions]
+  );
+
   const summaries = useMemo(
-    () => computeResidentSummaries(residents, payments, settings),
-    [residents, payments, settings]
+    () => computeResidentSummaries(approvedResidents, payments, settings),
+    [approvedResidents, payments, settings]
   );
 
   const handleSignIn = async () => {
@@ -192,6 +221,26 @@ function EstateDuesApp() {
 
   const handleSignOut = async () => {
     await signOut(auth);
+  };
+
+  const handleRefreshUser = async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    await current.reload();
+    await current.getIdToken(true);
+    const verified = Boolean(current.emailVerified);
+    try {
+      const ok = await ensureAdminAccess(current);
+      setIsAuthorized(ok);
+      if (ok) {
+        await initializeDefaultSettingsIfMissing();
+      }
+    } catch (err) {
+      setIsAuthorized(false);
+      setAuthError(err instanceof Error ? err.message : 'Unable to verify account privileges.');
+    }
+    setAuthRefreshTick((n) => n + 1);
+    return verified;
   };
 
   const handleNavigate = (section: NavSection) => {
@@ -222,9 +271,11 @@ function EstateDuesApp() {
         user={user}
         isAuthorized={isAuthorized}
         authError={authError}
+        authRefreshTick={authRefreshTick}
         estateName={settings.estateName}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
+        onRefreshUser={handleRefreshUser}
       />
     );
   }
@@ -252,19 +303,36 @@ function EstateDuesApp() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeSection === item.id;
+            const badgeCount =
+              item.id === 'residents'
+                ? pendingResidentsCount
+                : item.id === 'payment-records'
+                ? pendingSubmissionsCount
+                : 0;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => handleNavigate(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-[#0F3D2E] text-white'
                     : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {badgeCount > 0 && (
+                  <span
+                    className={`font-mono-num text-xs font-semibold shrink-0 ${
+                      active ? 'text-[#E5C158]' : 'text-amber-700'
+                    }`}
+                  >
+                    {badgeCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -399,13 +467,19 @@ function EstateDuesApp() {
 
           {activeSection === 'dashboard' && (
             <DashboardView
-              residents={residents}
+              residents={approvedResidents}
               payments={payments}
               summaries={summaries}
               settings={settings}
               loading={dataLoading}
               seeding={seeding}
+              pendingResidentsCount={pendingResidentsCount}
+              pendingSubmissionsCount={pendingSubmissionsCount}
               onNavigate={handleNavigate}
+              onReviewPendingSubmissions={() => {
+                setFocusApprovalsTrigger((n) => n + 1);
+                handleNavigate('payment-records');
+              }}
               onSelectReceipt={setActiveReceipt}
               onSeedSampleData={handleSeedSampleData}
             />
@@ -425,7 +499,7 @@ function EstateDuesApp() {
 
           {activeSection === 'record-payment' && (
             <RecordPaymentView
-              residents={residents}
+              residents={approvedResidents}
               payments={payments}
               summaries={summaries}
               settings={settings}
@@ -439,10 +513,12 @@ function EstateDuesApp() {
 
           {activeSection === 'payment-records' && (
             <PaymentRecordsView
-              residents={residents}
+              residents={approvedResidents}
               payments={payments}
+              submissions={paymentSubmissions}
               settings={settings}
               user={user}
+              focusApprovalsTrigger={focusApprovalsTrigger}
               onViewReceipt={setActiveReceipt}
             />
           )}
@@ -457,7 +533,7 @@ function EstateDuesApp() {
 
           {activeSection === 'reports' && (
             <ReportsView
-              residents={residents}
+              residents={approvedResidents}
               payments={payments}
               summaries={summaries}
               settings={settings}

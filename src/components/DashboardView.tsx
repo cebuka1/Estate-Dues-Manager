@@ -7,7 +7,7 @@ import type {
   Resident,
   ResidentDuesSummary,
 } from '../types/estate';
-import { formatDateDisplay, formatNaira } from '../lib/formatters';
+import { formatDateDisplay, formatNaira, splitPaymentPeriods } from '../lib/formatters';
 
 const MONTHS = [
   'January',
@@ -46,7 +46,10 @@ interface DashboardViewProps {
   settings: EstateSettings;
   loading: boolean;
   seeding: boolean;
+  pendingResidentsCount?: number;
+  pendingSubmissionsCount?: number;
   onNavigate: (section: NavSection) => void;
+  onReviewPendingSubmissions?: () => void;
   onSelectReceipt: (payment: PaymentRecord) => void;
   onSeedSampleData: () => void;
 }
@@ -58,7 +61,10 @@ export function DashboardView({
   settings,
   loading,
   seeding,
+  pendingResidentsCount = 0,
+  pendingSubmissionsCount = 0,
   onNavigate,
+  onReviewPendingSubmissions,
   onSelectReceipt,
   onSeedSampleData,
 }: DashboardViewProps) {
@@ -98,67 +104,100 @@ export function DashboardView({
       ? Math.min(100, Math.round((totalRoadLevyCollected / expectedRoadLevyTotal) * 100))
       : 0;
 
+  // Expand each Security Dues payment into period slices so multi-month payments
+  // (e.g. "January 2027, February 2027, March 2027") split accurately across months/years.
+  const securityPeriodSlices = useMemo(() => {
+    const slices: Array<{
+      residentId: string;
+      period: string;
+      amount: number;
+      paymentDate: string;
+    }> = [];
+    for (const p of securityPayments) {
+      const parts = splitPaymentPeriods(p.paymentPeriod);
+      if (parts.length <= 1) {
+        slices.push({
+          residentId: p.residentId,
+          period: parts[0] || p.paymentPeriod,
+          amount: p.amount,
+          paymentDate: p.paymentDate,
+        });
+      } else {
+        const share = p.amount / parts.length;
+        for (const part of parts) {
+          slices.push({
+            residentId: p.residentId,
+            period: part,
+            amount: share,
+            paymentDate: p.paymentDate,
+          });
+        }
+      }
+    }
+    return slices;
+  }, [securityPayments]);
+
   const availableYears = useMemo(() => {
     const yearSet = new Set<number>([2027, 2028]);
     const activeYr = extractYearFromPeriod(settings.activePeriod);
     if (activeYr && activeYr >= 2027) yearSet.add(activeYr);
-    for (const p of securityPayments) {
-      const periodYr = extractYearFromPeriod(p.paymentPeriod);
+    for (const s of securityPeriodSlices) {
+      const periodYr = extractYearFromPeriod(s.period);
       if (periodYr && periodYr >= 2027) {
         yearSet.add(periodYr);
       } else if (periodYr === null) {
-        const dateYr = Number(p.paymentDate?.slice(0, 4));
+        const dateYr = Number(s.paymentDate?.slice(0, 4));
         if (dateYr >= 2027) yearSet.add(dateYr);
       }
     }
     return Array.from(yearSet).sort((a, b) => a - b);
-  }, [securityPayments, settings.activePeriod]);
+  }, [securityPeriodSlices, settings.activePeriod]);
 
   const defaultYear = useMemo(() => {
     const activeYr = extractYearFromPeriod(settings.activePeriod);
     if (activeYr && activeYr >= 2027) return activeYr;
-    const latestWithPayment = securityPayments
-      .map((p) => extractYearFromPeriod(p.paymentPeriod) ?? Number(p.paymentDate?.slice(0, 4)))
+    const latestWithPayment = securityPeriodSlices
+      .map((s) => extractYearFromPeriod(s.period) ?? Number(s.paymentDate?.slice(0, 4)))
       .find((y) => Number.isFinite(y) && y >= 2027);
     return latestWithPayment || 2027;
-  }, [securityPayments, settings.activePeriod]);
+  }, [securityPeriodSlices, settings.activePeriod]);
 
   const [selectedSecurityYear, setSelectedSecurityYear] = useState<number>(defaultYear);
 
   const availableMonthsForYear = useMemo(() => {
     const base = MONTHS.map((m) => `${m} ${selectedSecurityYear}`);
     const extraSet = new Set<string>();
-    for (const p of securityPayments) {
-      const parsed = parseMonthYear(p.paymentPeriod);
+    for (const s of securityPeriodSlices) {
+      const parsed = parseMonthYear(s.period);
       if (parsed && parsed.year === selectedSecurityYear) {
         const canonical = `${MONTHS[parsed.monthIdx]} ${parsed.year}`;
         if (!base.includes(canonical)) extraSet.add(canonical);
       }
     }
     return [...base, ...Array.from(extraSet)];
-  }, [selectedSecurityYear, securityPayments]);
+  }, [selectedSecurityYear, securityPeriodSlices]);
 
   const defaultMonth = useMemo(() => {
     const now = new Date();
     const currentMonthLabel = `${MONTHS[now.getMonth()]} ${now.getFullYear()}`;
-    const hasCurrentMonthPayment = securityPayments.some(
-      (p) => p.paymentPeriod.trim().toLowerCase() === currentMonthLabel.toLowerCase()
+    const hasCurrentMonthPayment = securityPeriodSlices.some(
+      (s) => s.period.trim().toLowerCase() === currentMonthLabel.toLowerCase()
     );
     if (hasCurrentMonthPayment && now.getFullYear() === selectedSecurityYear) {
       return currentMonthLabel;
     }
 
-    const latestMonthInYear = securityPayments.find((p) => {
-      const parsed = parseMonthYear(p.paymentPeriod);
+    const latestMonthInYear = securityPeriodSlices.find((s) => {
+      const parsed = parseMonthYear(s.period);
       return parsed && parsed.year === selectedSecurityYear;
     });
     if (latestMonthInYear) {
-      const parsed = parseMonthYear(latestMonthInYear.paymentPeriod)!;
+      const parsed = parseMonthYear(latestMonthInYear.period)!;
       return `${MONTHS[parsed.monthIdx]} ${parsed.year}`;
     }
 
     return `January ${selectedSecurityYear}`;
-  }, [securityPayments, selectedSecurityYear]);
+  }, [securityPeriodSlices, selectedSecurityYear]);
 
   const [selectedSecurityMonth, setSelectedSecurityMonth] = useState<string>(defaultMonth);
 
@@ -166,46 +205,46 @@ export function DashboardView({
     ? selectedSecurityMonth
     : defaultMonth;
 
-  const monthlySecurityPayments = useMemo(() => {
-    return securityPayments.filter(
-      (p) => p.paymentPeriod.trim().toLowerCase() === activeMonth.toLowerCase()
+  const monthlySecuritySlices = useMemo(() => {
+    return securityPeriodSlices.filter(
+      (s) => s.period.trim().toLowerCase() === activeMonth.toLowerCase()
     );
-  }, [securityPayments, activeMonth]);
+  }, [securityPeriodSlices, activeMonth]);
 
-  const monthlySecurityTotal = monthlySecurityPayments.reduce((sum, p) => sum + p.amount, 0);
+  const monthlySecurityTotal = monthlySecuritySlices.reduce((sum, s) => sum + s.amount, 0);
   const monthlySecurityResidentsCount = new Set(
-    monthlySecurityPayments.map((p) => p.residentId)
+    monthlySecuritySlices.map((s) => s.residentId)
   ).size;
 
-  const fullYearSecurityPayments = useMemo(() => {
-    return securityPayments.filter((p) => {
-      const periodYr = extractYearFromPeriod(p.paymentPeriod);
+  const fullYearSecuritySlices = useMemo(() => {
+    return securityPeriodSlices.filter((s) => {
+      const periodYr = extractYearFromPeriod(s.period);
       if (periodYr !== null) {
         return periodYr === selectedSecurityYear;
       }
-      return p.paymentDate?.startsWith(String(selectedSecurityYear));
+      return s.paymentDate?.startsWith(String(selectedSecurityYear));
     });
-  }, [securityPayments, selectedSecurityYear]);
+  }, [securityPeriodSlices, selectedSecurityYear]);
 
-  const fullYearSecurityTotal = fullYearSecurityPayments.reduce((sum, p) => sum + p.amount, 0);
+  const fullYearSecurityTotal = fullYearSecuritySlices.reduce((sum, s) => sum + s.amount, 0);
   const fullYearSecurityResidentsCount = new Set(
-    fullYearSecurityPayments.map((p) => p.residentId)
+    fullYearSecuritySlices.map((s) => s.residentId)
   ).size;
 
   const monthlyTotalsForSelectedYear = useMemo(() => {
     return MONTHS.map((monthName) => {
       const label = `${monthName} ${selectedSecurityYear}`;
-      const matching = fullYearSecurityPayments.filter(
-        (p) => p.paymentPeriod.trim().toLowerCase() === label.toLowerCase()
+      const matching = fullYearSecuritySlices.filter(
+        (s) => s.period.trim().toLowerCase() === label.toLowerCase()
       );
       return {
         label,
         shortLabel: monthName.slice(0, 3),
-        amount: matching.reduce((sum, p) => sum + p.amount, 0),
-        residentCount: new Set(matching.map((p) => p.residentId)).size,
+        amount: matching.reduce((sum, s) => sum + s.amount, 0),
+        residentCount: new Set(matching.map((s) => s.residentId)).size,
       };
     });
-  }, [fullYearSecurityPayments, selectedSecurityYear]);
+  }, [fullYearSecuritySlices, selectedSecurityYear]);
 
   const recentPayments = payments.slice(0, 6);
 
@@ -256,6 +295,54 @@ export function DashboardView({
           </button>
         </div>
       </div>
+
+      {/* Pending Admin Approvals Strip */}
+      {(pendingResidentsCount > 0 || pendingSubmissionsCount > 0) && (
+        <section
+          aria-label="Pending administrator approvals"
+          className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div>
+            <p className="text-sm font-semibold text-neutral-900">
+              Pending Administrator Approvals
+            </p>
+            <p className="text-xs text-neutral-700 mt-0.5">
+              {pendingResidentsCount > 0
+                ? `${pendingResidentsCount} resident ${pendingResidentsCount === 1 ? 'registration' : 'registrations'}`
+                : ''}
+              {pendingResidentsCount > 0 && pendingSubmissionsCount > 0 ? ' and ' : ''}
+              {pendingSubmissionsCount > 0
+                ? `${pendingSubmissionsCount} resident payment ${pendingSubmissionsCount === 1 ? 'submission' : 'submissions'}`
+                : ''}{' '}
+              awaiting review.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {pendingResidentsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate('residents')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F3D2E] hover:bg-[#14532D] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Review Registrations ({pendingResidentsCount})
+              </button>
+            )}
+            {pendingSubmissionsCount > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onReviewPendingSubmissions
+                    ? onReviewPendingSubmissions()
+                    : onNavigate('payment-records')
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Review Payments ({pendingSubmissionsCount})
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Primary KPI Metrics (9 cards = 3 balanced rows of 3) */}
       <section aria-label="Estate collection summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
