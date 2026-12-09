@@ -22,9 +22,9 @@ import {
   type User,
 } from './lib/firebase';
 import {
+  clearDemoEstateRecords,
   ensureAdminAccess,
   initializeDefaultSettingsIfMissing,
-  seedSampleEstateData,
   subscribeAdmins,
   subscribeAuditLogs,
   subscribeEstateSettings,
@@ -57,6 +57,10 @@ import { OutstandingDuesView } from './components/OutstandingDuesView';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { ReceiptModal } from './components/ReceiptModal';
+import {
+  TransferReceiptModal,
+  type TransferReceiptTarget,
+} from './components/TransferReceiptModal';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
@@ -77,7 +81,6 @@ function EstateDuesApp() {
   const [user, setUser] = useState<User | null>(null);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [authRefreshTick, setAuthRefreshTick] = useState(0);
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -91,10 +94,12 @@ function EstateDuesApp() {
   const [invites, setInvites] = useState<AdminInvite[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
-  const [seeding, setSeeding] = useState(false);
+  const [clearingDemo, setClearingDemo] = useState(false);
 
   const [preselectedResidentId, setPreselectedResidentId] = useState<string | null>(null);
   const [activeReceipt, setActiveReceipt] = useState<PaymentRecord | null>(null);
+  const [activeTransferReceipt, setActiveTransferReceipt] =
+    useState<TransferReceiptTarget | null>(null);
   const [focusApprovalsTrigger, setFocusApprovalsTrigger] = useState(0);
 
   useEffect(() => {
@@ -223,26 +228,6 @@ function EstateDuesApp() {
     await signOut(auth);
   };
 
-  const handleRefreshUser = async (): Promise<boolean> => {
-    const current = auth.currentUser;
-    if (!current) return false;
-    await current.reload();
-    await current.getIdToken(true);
-    const verified = Boolean(current.emailVerified);
-    try {
-      const ok = await ensureAdminAccess(current);
-      setIsAuthorized(ok);
-      if (ok) {
-        await initializeDefaultSettingsIfMissing();
-      }
-    } catch (err) {
-      setIsAuthorized(false);
-      setAuthError(err instanceof Error ? err.message : 'Unable to verify account privileges.');
-    }
-    setAuthRefreshTick((n) => n + 1);
-    return verified;
-  };
-
   const handleNavigate = (section: NavSection) => {
     setActiveSection(section);
     setMobileMenuOpen(false);
@@ -254,13 +239,13 @@ function EstateDuesApp() {
     setMobileMenuOpen(false);
   };
 
-  const handleSeedSampleData = async () => {
-    if (!user || seeding) return;
-    setSeeding(true);
+  const handleClearDemoRecords = async () => {
+    if (!user || clearingDemo) return;
+    setClearingDemo(true);
     try {
-      await seedSampleEstateData(user, settings);
+      await clearDemoEstateRecords(residents, payments, paymentSubmissions, user);
     } finally {
-      setSeeding(false);
+      setClearingDemo(false);
     }
   };
 
@@ -271,11 +256,9 @@ function EstateDuesApp() {
         user={user}
         isAuthorized={isAuthorized}
         authError={authError}
-        authRefreshTick={authRefreshTick}
         estateName={settings.estateName}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
-        onRefreshUser={handleRefreshUser}
       />
     );
   }
@@ -468,11 +451,14 @@ function EstateDuesApp() {
           {activeSection === 'dashboard' && (
             <DashboardView
               residents={approvedResidents}
+              allResidents={residents}
               payments={payments}
+              submissions={paymentSubmissions}
               summaries={summaries}
               settings={settings}
+              user={user}
               loading={dataLoading}
-              seeding={seeding}
+              clearingDemo={clearingDemo}
               pendingResidentsCount={pendingResidentsCount}
               pendingSubmissionsCount={pendingSubmissionsCount}
               onNavigate={handleNavigate}
@@ -481,7 +467,8 @@ function EstateDuesApp() {
                 handleNavigate('payment-records');
               }}
               onSelectReceipt={setActiveReceipt}
-              onSeedSampleData={handleSeedSampleData}
+              onViewTransferReceipt={setActiveTransferReceipt}
+              onClearDemoRecords={handleClearDemoRecords}
             />
           )}
 
@@ -520,6 +507,7 @@ function EstateDuesApp() {
               user={user}
               focusApprovalsTrigger={focusApprovalsTrigger}
               onViewReceipt={setActiveReceipt}
+              onViewTransferReceipt={setActiveTransferReceipt}
             />
           )}
 
@@ -545,12 +533,13 @@ function EstateDuesApp() {
               settings={settings}
               residents={residents}
               payments={payments}
+              submissions={paymentSubmissions}
               auditLogs={auditLogs}
               admins={admins}
               invites={invites}
               user={user}
-              seeding={seeding}
-              onSeedSampleData={handleSeedSampleData}
+              clearingDemo={clearingDemo}
+              onClearDemoRecords={handleClearDemoRecords}
             />
           )}
         </main>
@@ -561,6 +550,12 @@ function EstateDuesApp() {
         payment={activeReceipt}
         settings={settings}
         onClose={() => setActiveReceipt(null)}
+      />
+
+      {/* Global Resident Uploaded Transfer Receipt Modal */}
+      <TransferReceiptModal
+        target={activeTransferReceipt}
+        onClose={() => setActiveTransferReceipt(null)}
       />
     </div>
   );

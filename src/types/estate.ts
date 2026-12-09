@@ -95,6 +95,8 @@ export interface PaymentRecord {
   transactionRef: string;
   paymentPeriod: string;
   remarks: string;
+  transferReceiptId?: string;
+  transferReceiptName?: string;
   recordedByUid: string;
   recordedByEmail: string;
   createdAt?: unknown;
@@ -115,6 +117,8 @@ export interface PaymentSubmission {
   transactionRef: string;
   paymentPeriod: string;
   remarks: string;
+  transferReceiptId?: string;
+  transferReceiptName?: string;
   status: ApprovalStatus;
   adminNote?: string;
   approvedPaymentId?: string;
@@ -122,6 +126,18 @@ export interface PaymentSubmission {
   replacesPaymentId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface TransferReceipt {
+  id: string;
+  residentUid: string;
+  residentId: string;
+  residentName: string;
+  houseNumber: string;
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+  dataUrl: string;
+  uploadedAt?: unknown;
 }
 
 export interface AuditLogEntry {

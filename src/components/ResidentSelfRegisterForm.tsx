@@ -32,6 +32,19 @@ interface ResidentSelfRegisterFormProps {
   onRegistered: (resident: Resident) => void;
   onSignOut: () => void;
   previewMode?: boolean;
+  initialDraft?: {
+    fullName: string;
+    phone: string;
+    houseNumber: string;
+    blockStreet: string;
+    apartmentType: string;
+    occupancyType: OccupancyType;
+    householdSize: number;
+    householdMembers: string[];
+    email: string;
+    registrationCode: string;
+    errorMsg?: string | null;
+  };
 }
 
 export function ResidentSelfRegisterForm({
@@ -41,26 +54,38 @@ export function ResidentSelfRegisterForm({
   onRegistered,
   onSignOut,
   previewMode = false,
+  initialDraft,
 }: ResidentSelfRegisterFormProps) {
-  const [fullName, setFullName] = useState(existingResident?.fullName || user.displayName || '');
-  const [phone, setPhone] = useState(existingResident?.phone || '');
-  const [houseNumber, setHouseNumber] = useState(existingResident?.houseNumber || '');
-  const [blockStreet, setBlockStreet] = useState(existingResident?.blockStreet || '');
+  const [fullName, setFullName] = useState(
+    existingResident?.fullName || initialDraft?.fullName || user.displayName || ''
+  );
+  const [phone, setPhone] = useState(existingResident?.phone || initialDraft?.phone || '');
+  const [houseNumber, setHouseNumber] = useState(
+    existingResident?.houseNumber || initialDraft?.houseNumber || ''
+  );
+  const [blockStreet, setBlockStreet] = useState(
+    existingResident?.blockStreet || initialDraft?.blockStreet || ''
+  );
   const [apartmentType, setApartmentType] = useState<string>(
-    existingResident?.apartmentType || APARTMENT_TYPES[0]
+    existingResident?.apartmentType || initialDraft?.apartmentType || APARTMENT_TYPES[0]
   );
   const [occupancyType, setOccupancyType] = useState<OccupancyType>(
-    existingResident?.occupancyType || 'Tenant'
+    existingResident?.occupancyType || initialDraft?.occupancyType || 'Tenant'
   );
   const [householdMembers, setHouseholdMembers] = useState<string[]>(
-    existingResident?.householdMembers || []
+    existingResident?.householdMembers || initialDraft?.householdMembers || []
   );
   const [householdSize, setHouseholdSize] = useState<number>(
     existingResident?.householdSize ||
+      initialDraft?.householdSize ||
       Math.max(1, 1 + (existingResident?.householdMembers?.length || 0))
   );
-  const [email, setEmail] = useState(existingResident?.email || user.email || '');
-  const [registrationCode, setRegistrationCode] = useState('');
+  const [email, setEmail] = useState(
+    existingResident?.email || initialDraft?.email || user.email || ''
+  );
+  const [registrationCode, setRegistrationCode] = useState(
+    initialDraft?.registrationCode || ''
+  );
 
   const hasPasswordProvider = user.providerData?.some(
     (p) => p.providerId === 'password'
@@ -71,7 +96,7 @@ export function ResidentSelfRegisterForm({
 
   const [editingPending, setEditingPending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(initialDraft?.errorMsg || null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const openEditPending = () => {

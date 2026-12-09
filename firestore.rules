@@ -147,6 +147,7 @@ service cloud.firestore {
           'residentId', 'residentUid', 'residentName', 'houseNumber', 'blockStreet',
           'receiptNumber', 'category', 'amount', 'paymentDate',
           'paymentMethod', 'transactionRef', 'paymentPeriod', 'remarks',
+          'transferReceiptId', 'transferReceiptName',
           'recordedByUid', 'recordedByEmail', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.residentId) &&
@@ -163,6 +164,8 @@ service cloud.firestore {
         data.transactionRef is string && data.transactionRef.size() <= 80 &&
         data.paymentPeriod is string && data.paymentPeriod.size() >= 2 && data.paymentPeriod.size() <= 500 &&
         data.remarks is string && data.remarks.size() <= 300 &&
+        (!('transferReceiptId' in data) || isValidId(data.transferReceiptId)) &&
+        (!('transferReceiptName' in data) || (data.transferReceiptName is string && data.transferReceiptName.size() <= 120)) &&
         isValidId(data.recordedByUid) &&
         data.recordedByEmail is string && data.recordedByEmail.size() >= 3 && data.recordedByEmail.size() <= 120 &&
         data.createdAt is timestamp &&
@@ -180,6 +183,7 @@ service cloud.firestore {
           'category', 'amount', 'paymentDate', 'paymentMethod', 'transactionRef',
           'paymentPeriod', 'remarks', 'status', 'adminNote',
           'approvedPaymentId', 'approvedReceiptNumber', 'replacesPaymentId',
+          'transferReceiptId', 'transferReceiptName',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.residentId) &&
@@ -199,8 +203,30 @@ service cloud.firestore {
         (!('approvedPaymentId' in data) || isValidId(data.approvedPaymentId)) &&
         (!('approvedReceiptNumber' in data) || (data.approvedReceiptNumber is string && data.approvedReceiptNumber.size() <= 40)) &&
         (!('replacesPaymentId' in data) || isValidId(data.replacesPaymentId)) &&
+        (!('transferReceiptId' in data) || isValidId(data.transferReceiptId)) &&
+        (!('transferReceiptName' in data) || (data.transferReceiptName is string && data.transferReceiptName.size() <= 120)) &&
         data.createdAt is timestamp &&
         data.updatedAt == request.time;
+    }
+
+    function isValidTransferReceipt(data) {
+      return data.keys().hasAll([
+          'residentUid', 'residentId', 'residentName', 'houseNumber',
+          'fileName', 'mimeType', 'dataUrl', 'uploadedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'residentUid', 'residentId', 'residentName', 'houseNumber',
+          'fileName', 'mimeType', 'dataUrl', 'uploadedAt'
+        ]) &&
+        isValidId(data.residentUid) &&
+        isValidId(data.residentId) &&
+        data.residentName is string && data.residentName.size() >= 2 && data.residentName.size() <= 120 &&
+        data.houseNumber is string && data.houseNumber.size() >= 1 && data.houseNumber.size() <= 40 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120 &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] &&
+        data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 260000 &&
+        data.dataUrl.matches('^data:(image/(jpeg|png|webp)|application/pdf);base64,[A-Za-z0-9+/=]+$') &&
+        data.uploadedAt == request.time;
     }
 
     function isValidAuditLog(data) {
@@ -273,10 +299,10 @@ service cloud.firestore {
 
     match /residents/{residentId} {
       allow get: if isValidId(residentId) &&
-        (isAdmin() || (isVerifiedUser() && existing().createdByUid == request.auth.uid));
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.createdByUid == request.auth.uid);
+        (isAdmin() || (isSignedIn() && existing().createdByUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.createdByUid == request.auth.uid);
       allow create: if isValidId(residentId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidResident(incoming()) &&
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
@@ -289,7 +315,7 @@ service cloud.firestore {
           )
         );
       allow update: if isValidId(residentId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidResident(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
@@ -319,10 +345,10 @@ service cloud.firestore {
 
     match /paymentSubmissions/{submissionId} {
       allow get: if isValidId(submissionId) &&
-        (isAdmin() || (isVerifiedUser() && existing().residentUid == request.auth.uid));
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.residentUid == request.auth.uid);
+        (isAdmin() || (isSignedIn() && existing().residentUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.residentUid == request.auth.uid);
       allow create: if isValidId(submissionId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidPaymentSubmission(incoming()) &&
         incoming().residentUid == request.auth.uid &&
         incoming().status == 'pending' &&
@@ -337,7 +363,7 @@ service cloud.firestore {
           )
         );
       allow update: if isValidId(submissionId) &&
-        isVerifiedUser() &&
+        isSignedIn() &&
         isValidPaymentSubmission(incoming()) &&
         incoming().residentId == existing().residentId &&
         incoming().residentUid == existing().residentUid &&
@@ -351,18 +377,19 @@ service cloud.firestore {
             !incoming().keys().hasAny(['approvedPaymentId', 'approvedReceiptNumber', 'adminNote']) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'category', 'amount', 'paymentDate', 'paymentMethod',
-              'transactionRef', 'paymentPeriod', 'remarks', 'status', 'updatedAt'
+              'transactionRef', 'paymentPeriod', 'remarks',
+              'transferReceiptId', 'transferReceiptName', 'status', 'updatedAt'
             ])
           )
         );
       allow delete: if isValidId(submissionId) &&
-        (isAdmin() || (isVerifiedUser() && existing().residentUid == request.auth.uid && existing().status != 'approved'));
+        (isAdmin() || (isSignedIn() && existing().residentUid == request.auth.uid && existing().status != 'approved'));
     }
 
     match /payments/{paymentId} {
       allow get: if isValidId(paymentId) &&
-        (isAdmin() || (isVerifiedUser() && ('residentUid' in existing()) && existing().residentUid == request.auth.uid));
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.residentUid == request.auth.uid);
+        (isAdmin() || (isSignedIn() && ('residentUid' in existing()) && existing().residentUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.residentUid == request.auth.uid);
       allow create: if isValidId(paymentId) &&
         isVerifiedUser() &&
         isValidPayment(incoming()) &&
@@ -383,10 +410,26 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'residentUid', 'residentName', 'houseNumber', 'blockStreet',
           'category', 'amount', 'paymentDate', 'paymentMethod',
-          'transactionRef', 'paymentPeriod', 'remarks', 'updatedAt'
+          'transactionRef', 'paymentPeriod', 'remarks',
+          'transferReceiptId', 'transferReceiptName', 'updatedAt'
         ]) &&
         isAdmin();
       allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    match /transferReceipts/{receiptId} {
+      allow get: if isValidId(receiptId) &&
+        (isAdmin() || (isSignedIn() && existing().residentUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.residentUid == request.auth.uid);
+      allow create: if isValidId(receiptId) &&
+        isSignedIn() &&
+        isValidTransferReceipt(incoming()) &&
+        incoming().residentUid == request.auth.uid &&
+        incoming().uploadedAt == request.time &&
+        (isAdmin() || isApprovedResidentOwner(incoming().residentId));
+      allow update: if false;
+      allow delete: if isValidId(receiptId) &&
+        (isAdmin() || (isSignedIn() && existing().residentUid == request.auth.uid));
     }
 
     match /auditLogs/{logId} {

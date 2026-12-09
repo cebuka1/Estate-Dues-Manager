@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
-  Database,
   Download,
+  ExternalLink,
   Eye,
   Shield,
   Trash2,
@@ -18,12 +19,16 @@ import type {
   AuditLogEntry,
   EstateSettings,
   PaymentRecord,
+  PaymentSubmission,
   Resident,
 } from '../types/estate';
 import type { User } from '../lib/firebase';
 import {
   addAdminInvite,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  clearAllEstateRecords,
+  FIREBASE_CONSOLE_DATA_URL,
+  identifyDemoRecords,
   removeAdminInvite,
   saveEstateSettings,
 } from '../lib/estateService';
@@ -36,24 +41,26 @@ interface SettingsViewProps {
   settings: EstateSettings;
   residents: Resident[];
   payments: PaymentRecord[];
+  submissions?: PaymentSubmission[];
   auditLogs: AuditLogEntry[];
   admins: AdminUser[];
   invites: AdminInvite[];
   user: User;
-  seeding: boolean;
-  onSeedSampleData: () => void;
+  clearingDemo?: boolean;
+  onClearDemoRecords?: () => Promise<void> | void;
 }
 
 export function SettingsView({
   settings,
   residents,
   payments,
+  submissions = [],
   auditLogs,
   admins,
   invites,
   user,
-  seeding,
-  onSeedSampleData,
+  clearingDemo = false,
+  onClearDemoRecords,
 }: SettingsViewProps) {
   const [form, setForm] = useState<EstateSettings>(settings);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -66,6 +73,22 @@ export function SettingsView({
   const [selfRegSaved, setSelfRegSaved] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+  const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetPhrase, setResetPhrase] = useState('');
+  const [resettingAll, setResettingAll] = useState(false);
+
+  const demoMatch = useMemo(
+    () => identifyDemoRecords(residents, payments, submissions),
+    [residents, payments, submissions]
+  );
+  const hasDemoRecords =
+    demoMatch.demoResidents.length > 0 ||
+    demoMatch.demoPayments.length > 0 ||
+    demoMatch.demoSubmissions.length > 0;
 
   useEffect(() => {
     setForm(settings);
@@ -501,7 +524,7 @@ export function SettingsView({
       {/* Backup & Data Export */}
       <section className="bg-white border border-neutral-200 rounded-xl p-6 space-y-4">
         <h2 className="text-base font-semibold text-neutral-900">
-          Backup & Data Export
+          Backup &amp; Data Export
         </h2>
         <p className="text-sm text-neutral-600">
           Download a complete snapshot of all residents, payment records, settings, and audit logs for safekeeping.
@@ -523,17 +546,195 @@ export function SettingsView({
             <Download className="w-3.5 h-3.5" />
             Export All Payments (CSV)
           </button>
-          {residents.length === 0 && (
-            <button
-              type="button"
-              disabled={seeding}
-              onClick={onSeedSampleData}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#0F3D2E] bg-[#F6F9F7] border border-neutral-300 hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Database className="w-3.5 h-3.5" />
-              {seeding ? 'Loading Sample Data...' : 'Load Sample Estate Data'}
-            </button>
+        </div>
+      </section>
+
+      {/* Data Cleanup & Demo Record Removal */}
+      <section className="bg-white border border-neutral-200 rounded-xl p-6 space-y-5">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold text-neutral-900">
+            Data Cleanup &amp; Demo Record Removal
+          </h2>
+          <p className="text-sm text-neutral-600">
+            Clear seeded demo records or reset test ledger entries before live estate operations.
+          </p>
+        </div>
+
+        {cleanupNotice && (
+          <div className="p-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+            {cleanupNotice}
+          </div>
+        )}
+        {cleanupError && (
+          <div className="p-3 text-xs font-medium text-red-800 bg-red-50 border border-red-200 rounded-lg">
+            {cleanupError}
+          </div>
+        )}
+
+        {/* Clear Seeded Demo Records */}
+        <div className="p-4 bg-[#F9FAF9] border border-neutral-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-neutral-900">
+              Sample Demo Records
+            </p>
+            <p className="text-xs text-neutral-600">
+              {hasDemoRecords
+                ? `Detected ${demoMatch.demoResidents.length} sample resident(s), ${demoMatch.demoPayments.length} sample payment(s), and ${demoMatch.demoSubmissions.length} submission(s).`
+                : 'No sample demo residents or payments detected in your database.'}
+            </p>
+          </div>
+          {hasDemoRecords && onClearDemoRecords && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!confirmClearDemo ? (
+                <button
+                  type="button"
+                  disabled={clearingDemo}
+                  onClick={() => {
+                    setCleanupNotice(null);
+                    setCleanupError(null);
+                    setConfirmClearDemo(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear All Demo Records
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={clearingDemo}
+                    onClick={async () => {
+                      setCleanupError(null);
+                      try {
+                        await onClearDemoRecords();
+                        setConfirmClearDemo(false);
+                        setCleanupNotice('All detected demo residents and payments have been cleared.');
+                      } catch (err) {
+                        setCleanupError(
+                          err instanceof Error ? err.message : 'Failed to clear demo records.'
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {clearingDemo ? 'Clearing...' : 'Confirm Delete Demo Records'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingDemo}
+                    onClick={() => setConfirmClearDemo(false)}
+                    className="px-3 py-2 text-xs font-medium text-neutral-700 bg-white border border-neutral-300 hover:bg-neutral-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
           )}
+        </div>
+
+        {/* Full Ledger Reset (All Residents, Payments, Submissions & Transfer Proofs) */}
+        <div className="p-4 border border-red-200 bg-red-50/40 rounded-lg space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-neutral-900 inline-flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                Reset All Residents &amp; Payment Records
+              </p>
+              <p className="text-xs text-neutral-600">
+                Permanently deletes all {residents.length} resident(s), {payments.length} payment(s), resident submissions, and uploaded transfer receipts while preserving estate settings and admins.
+              </p>
+            </div>
+            {!resetOpen && (
+              <button
+                type="button"
+                disabled={
+                  resettingAll ||
+                  (residents.length === 0 && payments.length === 0 && submissions.length === 0)
+                }
+                onClick={() => {
+                  setCleanupNotice(null);
+                  setCleanupError(null);
+                  setResetPhrase('');
+                  setResetOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-800 bg-white border border-red-300 hover:bg-red-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Reset All Ledger Data
+              </button>
+            )}
+          </div>
+
+          {resetOpen && (
+            <div className="pt-3 border-t border-red-200 space-y-3">
+              <p className="text-xs text-red-900">
+                Type <span className="font-mono-num font-bold">CLEAR ALL</span> below to permanently remove every resident, payment record, submission, and transfer receipt.
+              </p>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <input
+                  type="text"
+                  value={resetPhrase}
+                  onChange={(e) => setResetPhrase(e.target.value)}
+                  placeholder="Type CLEAR ALL"
+                  className="px-3.5 py-2 text-xs font-mono-num bg-white border border-red-300 rounded-lg sm:w-52"
+                />
+                <button
+                  type="button"
+                  disabled={resettingAll || resetPhrase.trim() !== 'CLEAR ALL'}
+                  onClick={async () => {
+                    setResettingAll(true);
+                    setCleanupError(null);
+                    try {
+                      const res = await clearAllEstateRecords(user);
+                      setResetOpen(false);
+                      setResetPhrase('');
+                      setCleanupNotice(
+                        `Cleared ${res.deletedResidents} resident(s), ${res.deletedPayments} payment(s), ${res.deletedSubmissions} submission(s), and ${res.deletedTransferReceipts} transfer receipt(s).`
+                      );
+                    } catch (err) {
+                      setCleanupError(
+                        err instanceof Error ? err.message : 'Unable to reset estate records.'
+                      );
+                    } finally {
+                      setResettingAll(false);
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {resettingAll ? 'Clearing Ledger...' : 'Confirm Reset All Records'}
+                </button>
+                <button
+                  type="button"
+                  disabled={resettingAll}
+                  onClick={() => {
+                    setResetOpen(false);
+                    setResetPhrase('');
+                  }}
+                  className="px-3 py-2 text-xs font-medium text-neutral-700 bg-white border border-neutral-300 hover:bg-neutral-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          <p className="text-[11px] text-neutral-500">
+            Note: Payment audit history logs are append-only by security rule. To purge historical audit log entries as database owner, manage the <span className="font-mono-num">auditLogs</span> collection directly in{' '}
+            <a
+              href={FIREBASE_CONSOLE_DATA_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-[#0F3D2E] hover:underline font-medium"
+            >
+              Firebase Console
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            .
+          </p>
         </div>
       </section>
 

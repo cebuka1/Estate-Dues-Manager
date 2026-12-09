@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   Clock,
   Edit2,
+  FileImage,
   Home,
   LogOut,
   Plus,
   Receipt,
   ShieldCheck,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { User } from '../lib/firebase';
@@ -28,7 +30,12 @@ import {
   subscribeResidentApprovedPayments,
   subscribeResidentPaymentSubmissions,
   updateResidentPaymentSubmission,
+  uploadTransferReceipt,
 } from '../lib/estateService';
+import {
+  prepareTransferReceiptFile,
+  type PreparedTransferReceipt,
+} from '../lib/receiptUpload';
 import {
   computeResidentSummaries,
   DEFAULT_ESTATE_SETTINGS,
@@ -39,6 +46,10 @@ import {
 } from '../lib/formatters';
 import { getDefaultPeriodForCategory, PaymentPeriodSelect } from './PaymentPeriodSelect';
 import { ReceiptModal } from './ReceiptModal';
+import {
+  TransferReceiptModal,
+  type TransferReceiptTarget,
+} from './TransferReceiptModal';
 
 interface ResidentPortalViewProps {
   resident: Resident;
@@ -57,6 +68,8 @@ export function ResidentPortalView({
   const [submissions, setSubmissions] = useState<PaymentSubmission[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeReceipt, setActiveReceipt] = useState<PaymentRecord | null>(null);
+  const [activeTransferReceipt, setActiveTransferReceipt] =
+    useState<TransferReceiptTarget | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingSubmission, setEditingSubmission] = useState<PaymentSubmission | null>(null);
@@ -71,6 +84,9 @@ export function ResidentPortalView({
     getDefaultPeriodForCategory('Security Dues', getTodayISODate(), config.activePeriod)
   );
   const [remarks, setRemarks] = useState('');
+  const [pendingReceiptFile, setPendingReceiptFile] =
+    useState<PreparedTransferReceipt | null>(null);
+  const [preparingFile, setPreparingFile] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -155,6 +171,7 @@ export function ResidentPortalView({
       getDefaultPeriodForCategory(defaultCat, today, publishedSettings.activePeriod)
     );
     setRemarks('');
+    setPendingReceiptFile(null);
     setFormError(null);
     setFormOpen(true);
   };
@@ -169,6 +186,7 @@ export function ResidentPortalView({
     setTransactionRef(sub.transactionRef);
     setPaymentPeriod(sub.paymentPeriod);
     setRemarks(sub.remarks);
+    setPendingReceiptFile(null);
     setFormError(null);
     setFormOpen(true);
   };
@@ -183,8 +201,25 @@ export function ResidentPortalView({
     setTransactionRef(payment.transactionRef);
     setPaymentPeriod(payment.paymentPeriod);
     setRemarks(payment.remarks);
+    setPendingReceiptFile(null);
     setFormError(null);
     setFormOpen(true);
+  };
+
+  const handleReceiptFileSelected = async (file: File | undefined) => {
+    if (!file) return;
+    setFormError(null);
+    setPreparingFile(true);
+    try {
+      const prepared = await prepareTransferReceiptFile(file);
+      setPendingReceiptFile(prepared);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Unable to process selected receipt file.'
+      );
+    } finally {
+      setPreparingFile(false);
+    }
   };
 
   const handleCategoryChange = (nextCategory: PaymentCategory) => {
@@ -217,6 +252,13 @@ export function ResidentPortalView({
     setFormError(null);
     setSubmitting(true);
     try {
+      let uploadedMeta:
+        | { transferReceiptId: string; transferReceiptName: string }
+        | undefined;
+      if (pendingReceiptFile) {
+        uploadedMeta = await uploadTransferReceipt(resident, pendingReceiptFile, user);
+      }
+
       if (editingSubmission) {
         await updateResidentPaymentSubmission(editingSubmission.id, {
           category,
@@ -226,6 +268,7 @@ export function ResidentPortalView({
           transactionRef,
           paymentPeriod,
           remarks,
+          ...(uploadedMeta || {}),
         });
         setBannerMsg(
           'Your payment submission was updated and sent for administrator approval.'
@@ -242,15 +285,19 @@ export function ResidentPortalView({
             paymentPeriod,
             remarks,
             ...(updatingPayment ? { replacesPaymentId: updatingPayment.id } : {}),
+            ...(uploadedMeta || {}),
           },
           user
         );
         setBannerMsg(
           updatingPayment
             ? `Your update request for receipt ${updatingPayment.receiptNumber} has been submitted for administrator approval.`
+            : uploadedMeta
+            ? 'Your payment details and uploaded transfer receipt have been sent for administrator approval.'
             : 'Your payment submission has been received and is awaiting administrator approval.'
         );
       }
+      setPendingReceiptFile(null);
       setFormOpen(false);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to submit payment.');
@@ -301,8 +348,8 @@ export function ResidentPortalView({
               onClick={openNewPaymentModal}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D2E] hover:bg-[#14532D] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
-              Submit Payment
+              <Upload className="w-3.5 h-3.5" />
+              Upload Transfer Receipt
             </button>
             <button
               type="button"
@@ -467,10 +514,10 @@ export function ResidentPortalView({
               <div className="px-6 py-4 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="text-base font-semibold text-neutral-900">
-                    Your Payment Submissions (Subject to Admin Approval)
+                    Your Payment Submissions &amp; Uploaded Transfer Receipts
                   </h2>
                   <p className="text-xs text-neutral-500 mt-0.5">
-                    Submit new payments or request updates to existing entries. Receipts are issued once approved by estate management.
+                    Upload your bank transfer receipt or submit payment updates. Estate administration can view your uploaded receipt immediately before approving.
                   </p>
                 </div>
                 <button
@@ -478,8 +525,8 @@ export function ResidentPortalView({
                   onClick={openNewPaymentModal}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0F3D2E] hover:bg-[#14532D] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  Submit New Payment
+                  <Upload className="w-3.5 h-3.5" />
+                  Submit &amp; Upload Receipt
                 </button>
               </div>
 
@@ -552,38 +599,61 @@ export function ResidentPortalView({
                               )}
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
-                              {sub.status !== 'approved' ? (
-                                <div className="inline-flex items-center gap-3">
+                              <div className="inline-flex items-center gap-3">
+                                {sub.transferReceiptId && (
                                   <button
                                     type="button"
-                                    onClick={() => openEditSubmissionModal(sub)}
+                                    onClick={() =>
+                                      setActiveTransferReceipt({
+                                        receiptId: sub.transferReceiptId!,
+                                        fileName: sub.transferReceiptName,
+                                        residentName: sub.residentName,
+                                        houseNumber: sub.houseNumber,
+                                        amount: sub.amount,
+                                        category: sub.category,
+                                        paymentPeriod: sub.paymentPeriod,
+                                        paymentDate: sub.paymentDate,
+                                      })
+                                    }
                                     className="inline-flex items-center gap-1 text-xs font-medium text-[#0F3D2E] hover:underline cursor-pointer"
                                   >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                    {sub.status === 'rejected' ? 'Edit & Resubmit' : 'Edit'}
+                                    <FileImage className="w-3.5 h-3.5" />
+                                    Transfer Proof
                                   </button>
+                                )}
+                                {sub.status !== 'approved' ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditSubmissionModal(sub)}
+                                      className="inline-flex items-center gap-1 text-xs font-medium text-[#0F3D2E] hover:underline cursor-pointer"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                      {sub.status === 'rejected' ? 'Edit & Resubmit' : 'Edit'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={withdrawingId === sub.id}
+                                      onClick={() => handleWithdrawSubmission(sub.id)}
+                                      className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:underline cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      Withdraw
+                                    </button>
+                                  </>
+                                ) : matchedApproved ? (
                                   <button
                                     type="button"
-                                    disabled={withdrawingId === sub.id}
-                                    onClick={() => handleWithdrawSubmission(sub.id)}
-                                    className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:underline cursor-pointer disabled:opacity-50"
+                                    onClick={() => setActiveReceipt(matchedApproved)}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#0F3D2E] hover:underline cursor-pointer"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    Withdraw
+                                    <Receipt className="w-3.5 h-3.5" />
+                                    Official Receipt
                                   </button>
-                                </div>
-                              ) : matchedApproved ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveReceipt(matchedApproved)}
-                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#0F3D2E] hover:underline cursor-pointer"
-                                >
-                                  <Receipt className="w-3.5 h-3.5" />
-                                  View Receipt
-                                </button>
-                              ) : (
-                                <span className="text-xs text-neutral-400">Verified</span>
-                              )}
+                                ) : (
+                                  <span className="text-xs text-neutral-400">Verified</span>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -658,6 +728,27 @@ export function ResidentPortalView({
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-3">
+                              {p.transferReceiptId && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setActiveTransferReceipt({
+                                      receiptId: p.transferReceiptId!,
+                                      fileName: p.transferReceiptName,
+                                      residentName: p.residentName,
+                                      houseNumber: p.houseNumber,
+                                      amount: p.amount,
+                                      category: p.category,
+                                      paymentPeriod: p.paymentPeriod,
+                                      paymentDate: p.paymentDate,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-neutral-700 hover:text-[#0F3D2E] hover:underline cursor-pointer"
+                                >
+                                  <FileImage className="w-3.5 h-3.5" />
+                                  Transfer Proof
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setActiveReceipt(p)}
@@ -860,6 +951,96 @@ export function ResidentPortalView({
               </div>
 
               <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Upload Transfer Receipt / Proof of Payment (PNG, JPG, WEBP, or PDF)
+                </label>
+
+                {editingSubmission?.transferReceiptId && !pendingReceiptFile && (
+                  <div className="mb-2 p-2.5 bg-[#F6F9F7] border border-neutral-200 rounded-lg flex items-center justify-between gap-3 text-xs">
+                    <span className="text-neutral-700 truncate">
+                      Currently attached:{' '}
+                      <strong className="text-neutral-900">
+                        {editingSubmission.transferReceiptName || 'Transfer Receipt'}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveTransferReceipt({
+                          receiptId: editingSubmission.transferReceiptId!,
+                          fileName: editingSubmission.transferReceiptName,
+                          residentName: editingSubmission.residentName,
+                          houseNumber: editingSubmission.houseNumber,
+                          amount: editingSubmission.amount,
+                          category: editingSubmission.category,
+                          paymentPeriod: editingSubmission.paymentPeriod,
+                        })
+                      }
+                      className="font-semibold text-[#0F3D2E] hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      View Current
+                    </button>
+                  </div>
+                )}
+
+                {pendingReceiptFile ? (
+                  <div className="p-3 bg-[#F6F9F7] border border-[#0F3D2E]/30 rounded-lg flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {pendingReceiptFile.mimeType !== 'application/pdf' ? (
+                        <img
+                          src={pendingReceiptFile.dataUrl}
+                          alt="Transfer receipt preview"
+                          className="w-12 h-12 rounded object-cover border border-neutral-200 shrink-0 bg-white"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded bg-white border border-neutral-200 flex items-center justify-center text-[#0F3D2E] shrink-0">
+                          <FileImage className="w-5 h-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-neutral-900 truncate">
+                          {pendingReceiptFile.fileName}
+                        </p>
+                        <p className="text-[11px] text-neutral-500 font-mono-num">
+                          Ready to upload ({pendingReceiptFile.sizeKB} KB)
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPendingReceiptFile(null)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 rounded-md cursor-pointer whitespace-nowrap"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Remove
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex flex-col items-center justify-center gap-1.5 px-4 py-4 border border-dashed border-neutral-300 hover:border-[#0F3D2E] rounded-lg bg-neutral-50/70 hover:bg-[#F6F9F7] transition-colors cursor-pointer text-center">
+                    <Upload className="w-5 h-5 text-[#0F3D2E]" />
+                    <span className="text-xs font-medium text-neutral-800">
+                      {preparingFile
+                        ? 'Preparing receipt image...'
+                        : 'Click to upload transfer receipt screenshot or PDF'}
+                    </span>
+                    <span className="text-[11px] text-neutral-500">
+                      Visible to estate administration for faster verification
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      className="hidden"
+                      onChange={(e) => {
+                        const chosen = e.target.files?.[0];
+                        void handleReceiptFileSelected(chosen);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div>
                 <label className="block text-xs font-medium text-neutral-700 mb-1">
                   Remarks / Transfer Narration (Optional)
                 </label>
@@ -883,7 +1064,7 @@ export function ResidentPortalView({
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || preparingFile}
                   className="px-5 py-2 text-sm font-semibold text-white bg-[#0F3D2E] hover:bg-[#14532D] rounded-lg transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   {submitting
@@ -905,6 +1086,12 @@ export function ResidentPortalView({
         payment={activeReceipt}
         settings={publishedSettings}
         onClose={() => setActiveReceipt(null)}
+      />
+
+      {/* Uploaded Transfer Receipt Preview Modal */}
+      <TransferReceiptModal
+        target={activeTransferReceipt}
+        onClose={() => setActiveTransferReceipt(null)}
       />
     </div>
   );

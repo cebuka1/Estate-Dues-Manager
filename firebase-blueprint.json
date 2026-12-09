@@ -251,6 +251,18 @@
           "maxLength": 300,
           "description": "Optional administrator remarks."
         },
+        "transferReceiptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional uploaded transfer receipt document ID."
+        },
+        "transferReceiptName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional original filename of the uploaded transfer receipt."
+        },
         "recordedByUid": {
           "type": "string",
           "minLength": 1,
@@ -623,6 +635,18 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Optional existing payment ID when requesting an update to an approved payment."
         },
+        "transferReceiptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional uploaded bank transfer receipt proof document ID."
+        },
+        "transferReceiptName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional original filename of the uploaded transfer receipt."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -651,6 +675,71 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TransferReceipt": {
+      "title": "TransferReceipt",
+      "description": "Resident-uploaded bank transfer receipt image or PDF proof of payment.",
+      "type": "object",
+      "properties": {
+        "residentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the resident who uploaded the receipt."
+        },
+        "residentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Resident household document ID."
+        },
+        "residentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Resident full name."
+        },
+        "houseNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "House or plot number."
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Uploaded file name."
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf"],
+          "description": "MIME type of the uploaded receipt."
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 260000,
+          "description": "Compressed base64 data URL of the uploaded transfer receipt."
+        },
+        "uploadedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when uploaded."
+        }
+      },
+      "required": [
+        "residentUid",
+        "residentId",
+        "residentName",
+        "houseNumber",
+        "fileName",
+        "mimeType",
+        "dataUrl",
+        "uploadedAt"
+      ]
     }
   },
   "firestore": {
@@ -673,6 +762,10 @@
     "/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/Payment" },
       "description": "Recorded estate security dues and development fee payments."
+    },
+    "/transferReceipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/TransferReceipt" },
+      "description": "Resident-uploaded bank transfer receipt proofs viewable by the uploading resident and administrators."
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

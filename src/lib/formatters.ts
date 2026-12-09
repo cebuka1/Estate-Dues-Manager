@@ -42,6 +42,8 @@ export const FIELD_LIMITS = {
   transactionRefMax: 80,
   remarksMax: 300,
   registrationCodeMax: 40,
+  transferReceiptFileNameMax: 120,
+  transferReceiptDataUrlMax: 250000,
   maxAmount: 1000000000,
 };
 

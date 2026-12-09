@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Check, Edit2, Receipt, Search, Trash2, X } from 'lucide-react';
+import { Check, Edit2, FileImage, Receipt, Search, Trash2, X } from 'lucide-react';
 import type {
   EstateSettings,
   PaymentCategory,
@@ -24,6 +24,7 @@ import {
   updatePaymentWithAudit,
 } from '../lib/estateService';
 import { PaymentPeriodSelect } from './PaymentPeriodSelect';
+import type { TransferReceiptTarget } from './TransferReceiptModal';
 
 interface PaymentRecordsViewProps {
   residents: Resident[];
@@ -33,6 +34,7 @@ interface PaymentRecordsViewProps {
   user: User;
   focusApprovalsTrigger?: number;
   onViewReceipt: (payment: PaymentRecord) => void;
+  onViewTransferReceipt?: (target: TransferReceiptTarget) => void;
 }
 
 export function PaymentRecordsView({
@@ -43,6 +45,7 @@ export function PaymentRecordsView({
   user,
   focusApprovalsTrigger = 0,
   onViewReceipt,
+  onViewTransferReceipt,
 }: PaymentRecordsViewProps) {
   const [activeTab, setActiveTab] = useState<'register' | 'ledger' | 'approvals'>('register');
   const [searchQuery, setSearchQuery] = useState('');
@@ -472,6 +475,27 @@ export function PaymentRecordsView({
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-3">
+                          {p.transferReceiptId && onViewTransferReceipt && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onViewTransferReceipt({
+                                  receiptId: p.transferReceiptId!,
+                                  fileName: p.transferReceiptName,
+                                  residentName: p.residentName,
+                                  houseNumber: p.houseNumber,
+                                  amount: p.amount,
+                                  category: p.category,
+                                  paymentPeriod: p.paymentPeriod,
+                                  paymentDate: p.paymentDate,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-xs font-medium text-neutral-700 hover:text-[#0F3D2E] hover:underline cursor-pointer"
+                            >
+                              <FileImage className="w-3.5 h-3.5" />
+                              Transfer Proof
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onViewReceipt(p)}
@@ -592,6 +616,27 @@ export function PaymentRecordsView({
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
+                              {s.transferReceiptId && onViewTransferReceipt && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onViewTransferReceipt({
+                                      receiptId: s.transferReceiptId!,
+                                      fileName: s.transferReceiptName,
+                                      residentName: s.residentName,
+                                      houseNumber: s.houseNumber,
+                                      amount: s.amount,
+                                      category: s.category,
+                                      paymentPeriod: s.paymentPeriod,
+                                      paymentDate: s.paymentDate,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#0F3D2E] bg-[#F6F9F7] border border-[#0F3D2E]/30 hover:bg-emerald-50 rounded-lg cursor-pointer whitespace-nowrap"
+                                >
+                                  <FileImage className="w-3.5 h-3.5" />
+                                  View Receipt
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={approvalBusyId === s.id}
@@ -671,6 +716,27 @@ export function PaymentRecordsView({
                           )}
                           {s.adminNote && (
                             <span className="ml-2 text-neutral-500">({s.adminNote})</span>
+                          )}
+                          {s.transferReceiptId && onViewTransferReceipt && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onViewTransferReceipt({
+                                  receiptId: s.transferReceiptId!,
+                                  fileName: s.transferReceiptName,
+                                  residentName: s.residentName,
+                                  houseNumber: s.houseNumber,
+                                  amount: s.amount,
+                                  category: s.category,
+                                  paymentPeriod: s.paymentPeriod,
+                                  paymentDate: s.paymentDate,
+                                })
+                              }
+                              className="ml-3 inline-flex items-center gap-1 font-medium text-[#0F3D2E] hover:underline cursor-pointer"
+                            >
+                              <FileImage className="w-3 h-3" />
+                              Transfer Proof
+                            </button>
                           )}
                         </td>
                       </tr>

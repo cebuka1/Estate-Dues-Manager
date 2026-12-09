@@ -30,7 +30,9 @@ import type {
   PaymentSubmission,
   PublicRegistrationConfig,
   Resident,
+  TransferReceipt,
 } from '../types/estate';
+import type { PreparedTransferReceipt } from './receiptUpload';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'ebusco29@gmail.com';
 
@@ -879,8 +881,57 @@ export async function recordPaymentWithReceipt(
   }
 }
 
+export async function uploadTransferReceipt(
+  resident: Resident,
+  file: PreparedTransferReceipt,
+  user: User
+): Promise<{ transferReceiptId: string; transferReceiptName: string }> {
+  const receiptId = generateDocId('trf');
+  const cleanName = file.fileName
+    .trim()
+    .slice(0, FIELD_LIMITS.transferReceiptFileNameMax);
+  try {
+    await setDoc(doc(db, 'transferReceipts', receiptId), {
+      residentUid: user.uid,
+      residentId: resident.id,
+      residentName: resident.fullName.slice(0, FIELD_LIMITS.fullNameMax),
+      houseNumber: resident.houseNumber.slice(0, FIELD_LIMITS.houseNumberMax),
+      fileName: cleanName || 'transfer-receipt',
+      mimeType: file.mimeType,
+      dataUrl: file.dataUrl,
+      uploadedAt: serverTimestamp(),
+    });
+    return {
+      transferReceiptId: receiptId,
+      transferReceiptName: cleanName || 'transfer-receipt',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `transferReceipts/${receiptId}`);
+  }
+}
+
+export async function fetchTransferReceipt(
+  receiptId: string
+): Promise<TransferReceipt | null> {
+  const path = `transferReceipts/${receiptId}`;
+  try {
+    const snap = await getDoc(doc(db, 'transferReceipts', receiptId));
+    if (!snap.exists()) return null;
+    return {
+      id: snap.id,
+      ...(snap.data() as Omit<TransferReceipt, 'id'>),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
 export async function submitResidentPayment(
-  input: PaymentInput & { replacesPaymentId?: string },
+  input: PaymentInput & {
+    replacesPaymentId?: string;
+    transferReceiptId?: string;
+    transferReceiptName?: string;
+  },
   user: User
 ): Promise<string> {
   const submissionId = generateDocId('sub');
@@ -905,6 +956,12 @@ export async function submitResidentPayment(
   if (input.replacesPaymentId) {
     payload.replacesPaymentId = input.replacesPaymentId;
   }
+  if (input.transferReceiptId) {
+    payload.transferReceiptId = input.transferReceiptId;
+    payload.transferReceiptName = (input.transferReceiptName || 'transfer-receipt')
+      .trim()
+      .slice(0, FIELD_LIMITS.transferReceiptFileNameMax);
+  }
 
   try {
     await setDoc(doc(db, 'paymentSubmissions', submissionId), payload);
@@ -924,10 +981,12 @@ export async function updateResidentPaymentSubmission(
     transactionRef: string;
     paymentPeriod: string;
     remarks: string;
+    transferReceiptId?: string;
+    transferReceiptName?: string;
   }
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'paymentSubmissions', submissionId), {
+    const payload: Record<string, unknown> = {
       category: updates.category,
       amount: Number(updates.amount),
       paymentDate: updates.paymentDate,
@@ -937,7 +996,14 @@ export async function updateResidentPaymentSubmission(
       remarks: updates.remarks.trim().slice(0, FIELD_LIMITS.remarksMax),
       status: 'pending',
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.transferReceiptId) {
+      payload.transferReceiptId = updates.transferReceiptId;
+      payload.transferReceiptName = (updates.transferReceiptName || 'transfer-receipt')
+        .trim()
+        .slice(0, FIELD_LIMITS.transferReceiptFileNameMax);
+    }
+    await updateDoc(doc(db, 'paymentSubmissions', submissionId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `paymentSubmissions/${submissionId}`);
   }
@@ -995,7 +1061,7 @@ export async function approvePaymentSubmission(
         }
         const existingData = targetSnap.data() as Omit<PaymentRecord, 'id'>;
 
-        tx.update(targetRef, {
+        const targetUpdate: Record<string, unknown> = {
           residentUid: submission.residentUid,
           residentName: submission.residentName.slice(0, FIELD_LIMITS.fullNameMax),
           houseNumber: submission.houseNumber.slice(0, FIELD_LIMITS.houseNumberMax),
@@ -1008,7 +1074,16 @@ export async function approvePaymentSubmission(
           paymentPeriod: cleanPeriod,
           remarks: cleanRemarks,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (submission.transferReceiptId) {
+          targetUpdate.transferReceiptId = submission.transferReceiptId;
+          targetUpdate.transferReceiptName = (
+            submission.transferReceiptName || 'transfer-receipt'
+          )
+            .trim()
+            .slice(0, FIELD_LIMITS.transferReceiptFileNameMax);
+        }
+        tx.update(targetRef, targetUpdate);
 
         tx.set(doc(db, 'auditLogs', logId), {
           action: 'UPDATE',
@@ -1048,7 +1123,7 @@ export async function approvePaymentSubmission(
         });
 
         const paymentId = generateDocId('pay');
-        tx.set(doc(db, 'payments', paymentId), {
+        const paymentPayload: Record<string, unknown> = {
           residentId: submission.residentId,
           residentUid: submission.residentUid,
           residentName: submission.residentName.slice(0, FIELD_LIMITS.fullNameMax),
@@ -1066,7 +1141,16 @@ export async function approvePaymentSubmission(
           recordedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (submission.transferReceiptId) {
+          paymentPayload.transferReceiptId = submission.transferReceiptId;
+          paymentPayload.transferReceiptName = (
+            submission.transferReceiptName || 'transfer-receipt'
+          )
+            .trim()
+            .slice(0, FIELD_LIMITS.transferReceiptFileNameMax);
+        }
+        tx.set(doc(db, 'payments', paymentId), paymentPayload);
 
         tx.set(doc(db, 'auditLogs', logId), {
           action: 'CREATE',
@@ -1232,190 +1316,254 @@ export async function removeAdminInvite(email: string): Promise<void> {
   }
 }
 
-export async function seedSampleEstateData(
-  user: User,
-  settings: EstateSettings
-): Promise<void> {
-  const prefix = (settings.receiptPrefix || 'EGE').toUpperCase().replace(/[^A-Z0-9-]/g, '');
-  const period = settings.activePeriod || DEFAULT_ESTATE_SETTINGS.activePeriod;
-  const batch = writeBatch(db);
+export const FIREBASE_CONSOLE_DATA_URL =
+  'https://console.firebase.google.com/project/gen-lang-client-0812802612/firestore/databases/ai-studio-dcffa217-5886-4425-bccf-902666204b19/data';
 
-  const sampleResidents = [
-    {
-      id: generateDocId('res'),
-      fullName: 'Chukwuemeka Okafor',
-      phone: '0803 412 8890',
-      houseNumber: 'House 4',
-      blockStreet: 'Block A, Palm Close',
-      apartmentType: 'Duplex',
-      email: 'c.okafor@example.ng',
-      dateRegistered: '2026-01-10',
-    },
-    {
-      id: generateDocId('res'),
-      fullName: 'Adebayo Balogun',
-      phone: '0805 771 2034',
-      houseNumber: 'House 7',
-      blockStreet: 'Block A, Palm Close',
-      apartmentType: '3 Bedroom Apartment',
-      email: 'a.balogun@example.ng',
-      dateRegistered: '2026-02-04',
-    },
-    {
-      id: generateDocId('res'),
-      fullName: 'Ngozi Eze',
-      phone: '0809 224 5109',
-      houseNumber: 'House 11',
-      blockStreet: 'Block B, Cedar Crescent',
-      apartmentType: 'Bungalow',
-      email: 'ngozi.eze@example.ng',
-      dateRegistered: '2026-03-18',
-    },
-    {
-      id: generateDocId('res'),
-      fullName: 'Ibrahim Musa',
-      phone: '0802 910 3345',
-      houseNumber: 'House 15',
-      blockStreet: 'Block C, Acacia Drive',
-      apartmentType: '2 Bedroom Apartment',
-      email: 'i.musa@example.ng',
-      dateRegistered: '2026-05-22',
-    },
-    {
-      id: generateDocId('res'),
-      fullName: 'Funke Adeyemi',
-      phone: '0813 608 7721',
-      houseNumber: 'House 19',
-      blockStreet: 'Block C, Acacia Drive',
-      apartmentType: '1 Bedroom Apartment',
-      email: 'funke.adeyemi@example.ng',
-      dateRegistered: '2026-08-14',
-    },
-  ];
+const DEMO_RESIDENT_SIGNATURES = [
+  { fullName: 'Chukwuemeka Okafor', email: 'c.okafor@example.ng', houseNumber: 'House 4', blockStreet: 'Block A, Palm Close' },
+  { fullName: 'Adebayo Balogun', email: 'a.balogun@example.ng', houseNumber: 'House 7', blockStreet: 'Block A, Palm Close' },
+  { fullName: 'Ngozi Eze', email: 'ngozi.eze@example.ng', houseNumber: 'House 11', blockStreet: 'Block B, Cedar Crescent' },
+  { fullName: 'Ibrahim Musa', email: 'i.musa@example.ng', houseNumber: 'House 15', blockStreet: 'Block C, Acacia Drive' },
+  { fullName: 'Funke Adeyemi', email: 'funke.adeyemi@example.ng', houseNumber: 'House 19', blockStreet: 'Block C, Acacia Drive' },
+];
 
-  for (const r of sampleResidents) {
-    batch.set(doc(db, 'residents', r.id), {
-      fullName: r.fullName,
-      phone: r.phone,
-      houseNumber: r.houseNumber,
-      blockStreet: r.blockStreet,
-      apartmentType: r.apartmentType,
-      email: r.email,
-      dateRegistered: r.dateRegistered,
-      createdByUid: user.uid,
-      approvalStatus: 'approved',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
+const DEMO_PAYMENT_REFS = new Set([
+  'NIP-984120045',
+  'NIP-984190112',
+  'POS-441082',
+  'NIP-992014518',
+]);
 
-  const samplePayments = [
-    {
-      id: generateDocId('pay'),
-      resident: sampleResidents[0],
-      receiptNumber: `${prefix}-2027-0001`,
-      category: 'Security Dues' as PaymentCategory,
-      amount: 60000,
-      paymentDate: '2027-01-12',
-      paymentMethod: 'Bank Transfer' as PaymentMethod,
-      transactionRef: 'NIP-984120045',
-      paymentPeriod: 'January 2027',
-      remarks: 'Full security dues settled',
-    },
-    {
-      id: generateDocId('pay'),
-      resident: sampleResidents[0],
-      receiptNumber: `${prefix}-2027-0002`,
-      category: 'Development Fee' as PaymentCategory,
-      amount: 40000,
-      paymentDate: '2027-01-15',
-      paymentMethod: 'Bank Transfer' as PaymentMethod,
-      transactionRef: 'NIP-984190112',
-      paymentPeriod: 'One-Off',
-      remarks: 'Estate gatehouse upgrade',
-    },
-    {
-      id: generateDocId('pay'),
-      resident: sampleResidents[1],
-      receiptNumber: `${prefix}-2027-0003`,
-      category: 'Security Dues' as PaymentCategory,
-      amount: 60000,
-      paymentDate: '2027-01-18',
-      paymentMethod: 'POS' as PaymentMethod,
-      transactionRef: 'POS-441082',
-      paymentPeriod: 'January 2027',
-      remarks: 'Settled at estate office',
-    },
-    {
-      id: generateDocId('pay'),
-      resident: sampleResidents[1],
-      receiptNumber: `${prefix}-2027-0004`,
-      category: 'Development Fee' as PaymentCategory,
-      amount: 20000,
-      paymentDate: '2027-01-28',
-      paymentMethod: 'Cash' as PaymentMethod,
-      transactionRef: '',
-      paymentPeriod: 'One-Off',
-      remarks: 'Part payment (balance pending)',
-    },
-    {
-      id: generateDocId('pay'),
-      resident: sampleResidents[2],
-      receiptNumber: `${prefix}-2027-0005`,
-      category: 'Security Dues' as PaymentCategory,
-      amount: 30000,
-      paymentDate: '2027-02-03',
-      paymentMethod: 'Bank Transfer' as PaymentMethod,
-      transactionRef: 'NIP-992014518',
-      paymentPeriod: 'January 2027, February 2027',
-      remarks: 'First two months paid',
-    },
-  ];
+const DEMO_PAYMENT_REMARKS = new Set([
+  'Full security dues settled',
+  'Estate gatehouse upgrade',
+  'Settled at estate office',
+  'Part payment (balance pending)',
+  'First two months paid',
+]);
 
-  for (const p of samplePayments) {
-    batch.set(doc(db, 'payments', p.id), {
-      residentId: p.resident.id,
-      residentName: p.resident.fullName,
-      houseNumber: p.resident.houseNumber,
-      blockStreet: p.resident.blockStreet,
-      receiptNumber: p.receiptNumber,
-      category: p.category,
-      amount: p.amount,
-      paymentDate: p.paymentDate,
-      paymentMethod: p.paymentMethod,
-      transactionRef: p.transactionRef,
-      paymentPeriod: p.paymentPeriod || period,
-      remarks: p.remarks,
-      recordedByUid: user.uid,
-      recordedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+export interface DemoRecordsMatch {
+  demoResidents: Resident[];
+  demoPayments: PaymentRecord[];
+  demoSubmissions: PaymentSubmission[];
+}
 
-    const logId = generateDocId('log');
-    batch.set(doc(db, 'auditLogs', logId), {
-      action: 'CREATE',
-      paymentId: p.id,
-      receiptNumber: p.receiptNumber,
-      residentId: p.resident.id,
-      residentName: p.resident.fullName,
-      summary: `Initial sample record: ${p.category} ₦${p.amount.toLocaleString('en-NG')}.`,
-      newAmount: p.amount,
-      newCategory: p.category,
-      performedByUid: user.uid,
-      performedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
-      createdAt: serverTimestamp(),
-    });
-  }
-
-  batch.set(doc(db, 'meta', 'receiptCounter'), {
-    lastSequence: 5,
-    updatedAt: serverTimestamp(),
+export function identifyDemoRecords(
+  residents: Resident[],
+  payments: PaymentRecord[],
+  submissions: PaymentSubmission[] = []
+): DemoRecordsMatch {
+  const demoResidents = residents.filter((r) => {
+    const email = r.email.trim().toLowerCase();
+    const fullName = r.fullName.trim().toLowerCase();
+    const house = r.houseNumber.trim().toLowerCase();
+    const block = r.blockStreet.trim().toLowerCase();
+    return DEMO_RESIDENT_SIGNATURES.some(
+      (sig) =>
+        email === sig.email.toLowerCase() ||
+        (fullName === sig.fullName.toLowerCase() &&
+          house === sig.houseNumber.toLowerCase() &&
+          block === sig.blockStreet.toLowerCase())
+    );
   });
 
-  try {
+  const demoResidentIds = new Set(demoResidents.map((r) => r.id));
+
+  const demoPayments = payments.filter((p) => {
+    if (demoResidentIds.has(p.residentId)) return true;
+    const ref = p.transactionRef.trim().toUpperCase();
+    const remarks = p.remarks.trim();
+    return (
+      (ref.length > 0 && DEMO_PAYMENT_REFS.has(ref)) ||
+      (remarks.length > 0 && DEMO_PAYMENT_REMARKS.has(remarks))
+    );
+  });
+
+  const demoSubmissions = submissions.filter((s) => demoResidentIds.has(s.residentId));
+
+  return { demoResidents, demoPayments, demoSubmissions };
+}
+
+type BatchOp = (batch: ReturnType<typeof writeBatch>) => void;
+
+async function commitOperationsInChunks(ops: BatchOp[]): Promise<void> {
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      op(batch);
+    }
     await batch.commit();
+  }
+}
+
+export async function clearDemoEstateRecords(
+  residents: Resident[],
+  payments: PaymentRecord[],
+  submissions: PaymentSubmission[],
+  user: User
+): Promise<{
+  deletedResidents: number;
+  deletedPayments: number;
+  deletedSubmissions: number;
+}> {
+  const { demoResidents, demoPayments, demoSubmissions } = identifyDemoRecords(
+    residents,
+    payments,
+    submissions
+  );
+
+  const ops: BatchOp[] = [];
+  const transferReceiptIds = new Set<string>();
+
+  for (const payment of demoPayments) {
+    if (payment.transferReceiptId) {
+      transferReceiptIds.add(payment.transferReceiptId);
+    }
+    ops.push((batch) => {
+      batch.delete(doc(db, 'payments', payment.id));
+      const logId = generateDocId('log');
+      batch.set(doc(db, 'auditLogs', logId), {
+        action: 'DELETE',
+        paymentId: payment.id,
+        receiptNumber: payment.receiptNumber,
+        residentId: payment.residentId,
+        residentName: payment.residentName.slice(0, FIELD_LIMITS.fullNameMax),
+        summary: `Cleared demo payment ${payment.receiptNumber} (₦${payment.amount.toLocaleString('en-NG')} for ${payment.category}).`.slice(
+          0,
+          400
+        ),
+        previousAmount: payment.amount,
+        previousCategory: payment.category,
+        performedByUid: user.uid,
+        performedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
+        createdAt: serverTimestamp(),
+      });
+    });
+  }
+
+  for (const sub of demoSubmissions) {
+    if (sub.transferReceiptId) {
+      transferReceiptIds.add(sub.transferReceiptId);
+    }
+    ops.push((batch) => {
+      batch.delete(doc(db, 'paymentSubmissions', sub.id));
+    });
+  }
+
+  for (const receiptId of transferReceiptIds) {
+    ops.push((batch) => {
+      batch.delete(doc(db, 'transferReceipts', receiptId));
+    });
+  }
+
+  for (const resident of demoResidents) {
+    ops.push((batch) => {
+      batch.delete(doc(db, 'residents', resident.id));
+    });
+  }
+
+  if (ops.length === 0) {
+    return { deletedResidents: 0, deletedPayments: 0, deletedSubmissions: 0 };
+  }
+
+  try {
+    await commitOperationsInChunks(ops);
+    return {
+      deletedResidents: demoResidents.length,
+      deletedPayments: demoPayments.length,
+      deletedSubmissions: demoSubmissions.length,
+    };
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'seedSampleEstateData');
+    handleFirestoreError(err, OperationType.DELETE, 'clearDemoEstateRecords');
+  }
+}
+
+export async function clearAllEstateRecords(user: User): Promise<{
+  deletedResidents: number;
+  deletedPayments: number;
+  deletedSubmissions: number;
+  deletedTransferReceipts: number;
+}> {
+  try {
+    const [resSnap, paySnap, subSnap, receiptSnap] = await Promise.all([
+      getDocs(collection(db, 'residents')),
+      getDocs(collection(db, 'payments')),
+      getDocs(collection(db, 'paymentSubmissions')),
+      getDocs(collection(db, 'transferReceipts')),
+    ]);
+
+    const ops: BatchOp[] = [];
+
+    for (const payDoc of paySnap.docs) {
+      const p = payDoc.data() as Partial<PaymentRecord>;
+      const receiptNumber =
+        typeof p.receiptNumber === 'string' && p.receiptNumber.length >= 3
+          ? p.receiptNumber
+          : 'CLEARED';
+      const residentId =
+        typeof p.residentId === 'string' && p.residentId.length >= 1
+          ? p.residentId
+          : 'cleared_resident';
+      const residentName =
+        typeof p.residentName === 'string' && p.residentName.length >= 2
+          ? p.residentName
+          : 'Resident';
+      const amount = typeof p.amount === 'number' ? p.amount : 0;
+      const category = typeof p.category === 'string' ? p.category : 'Security Dues';
+
+      ops.push((batch) => {
+        batch.delete(payDoc.ref);
+        const logId = generateDocId('log');
+        batch.set(doc(db, 'auditLogs', logId), {
+          action: 'DELETE',
+          paymentId: payDoc.id,
+          receiptNumber: receiptNumber.slice(0, 40),
+          residentId: residentId.slice(0, 128),
+          residentName: residentName.slice(0, FIELD_LIMITS.fullNameMax),
+          summary: `Cleared payment ${receiptNumber} (₦${amount.toLocaleString('en-NG')} for ${category}) during estate ledger reset.`.slice(
+            0,
+            400
+          ),
+          previousAmount: amount,
+          previousCategory: category.slice(0, 40),
+          performedByUid: user.uid,
+          performedByEmail: user.email || BOOTSTRAPPED_ADMIN_EMAIL,
+          createdAt: serverTimestamp(),
+        });
+      });
+    }
+
+    for (const subDoc of subSnap.docs) {
+      ops.push((batch) => {
+        batch.delete(subDoc.ref);
+      });
+    }
+
+    for (const receiptDoc of receiptSnap.docs) {
+      ops.push((batch) => {
+        batch.delete(receiptDoc.ref);
+      });
+    }
+
+    for (const resDoc of resSnap.docs) {
+      ops.push((batch) => {
+        batch.delete(resDoc.ref);
+      });
+    }
+
+    if (ops.length > 0) {
+      await commitOperationsInChunks(ops);
+    }
+
+    return {
+      deletedResidents: resSnap.size,
+      deletedPayments: paySnap.size,
+      deletedSubmissions: subSnap.size,
+      deletedTransferReceipts: receiptSnap.size,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'clearAllEstateRecords');
   }
 }

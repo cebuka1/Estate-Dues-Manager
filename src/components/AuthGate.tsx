@@ -1,20 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
-  AlertCircle,
-  CheckCircle2,
   Eye,
   EyeOff,
   Lock,
   LogOut,
-  Mail,
-  RefreshCw,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
 import {
   auth,
   createUserWithEmailAndPassword,
-  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   updateProfile,
@@ -46,52 +41,9 @@ interface AuthGateProps {
   user: User | null;
   isAuthorized: boolean;
   authError: string | null;
-  authRefreshTick: number;
   estateName: string;
   onSignIn: () => void;
   onSignOut: () => void;
-  onRefreshUser: () => Promise<boolean>;
-}
-
-interface RegistrationDraft {
-  fullName: string;
-  phone: string;
-  houseNumber: string;
-  blockStreet: string;
-  apartmentType: string;
-  occupancyType: OccupancyType;
-  householdSize: number;
-  householdMembers: string[];
-  email: string;
-  registrationCode: string;
-}
-
-const DRAFT_KEY_PREFIX = 'res_reg_draft_';
-
-function loadRegistrationDraft(uid: string): RegistrationDraft | null {
-  try {
-    const raw = window.sessionStorage.getItem(`${DRAFT_KEY_PREFIX}${uid}`);
-    if (!raw) return null;
-    return JSON.parse(raw) as RegistrationDraft;
-  } catch {
-    return null;
-  }
-}
-
-function saveRegistrationDraft(uid: string, draft: RegistrationDraft): void {
-  try {
-    window.sessionStorage.setItem(`${DRAFT_KEY_PREFIX}${uid}`, JSON.stringify(draft));
-  } catch {
-    // ignore storage quota or restricted browsing mode errors
-  }
-}
-
-function clearRegistrationDraft(uid: string): void {
-  try {
-    window.sessionStorage.removeItem(`${DRAFT_KEY_PREFIX}${uid}`);
-  } catch {
-    // ignore
-  }
 }
 
 function mapFirebaseAuthError(err: unknown, fallback: string): string {
@@ -121,11 +73,9 @@ export function AuthGate({
   user,
   isAuthorized,
   authError,
-  authRefreshTick,
   estateName,
   onSignIn,
   onSignOut,
-  onRefreshUser,
 }: AuthGateProps) {
   const [publicConfig, setPublicConfig] = useState<PublicRegistrationConfig>({
     enabled: false,
@@ -175,19 +125,9 @@ export function AuthGate({
   const [signInError, setSignInError] = useState<string | null>(null);
   const [signInInfo, setSignInInfo] = useState<string | null>(null);
 
-  // Email verification & resident record state for authenticated non-admin users
+  // Resident record state for authenticated non-admin users
   const [checkingResident, setCheckingResident] = useState(false);
   const [ownResident, setOwnResident] = useState<Resident | null>(null);
-  const [verifyBusy, setVerifyBusy] = useState(false);
-  const [verifyError, setVerifyError] = useState<string | null>(null);
-  const [verifyInfo, setVerifyInfo] = useState<string | null>(null);
-  const autoSubmittingDraftRef = useRef(false);
-
-  const isEmailVerified = Boolean(
-    user && (auth.currentUser?.emailVerified || user.emailVerified)
-  );
-  // Ensure authRefreshTick participates in render evaluation
-  void authRefreshTick;
 
   useEffect(() => {
     const unsub = subscribePublicRegistrationConfig((cfg) => {
@@ -197,7 +137,7 @@ export function AuthGate({
   }, []);
 
   useEffect(() => {
-    if (!user || isAuthorized || !isEmailVerified) {
+    if (!user || isAuthorized) {
       setOwnResident(null);
       setCheckingResident(false);
       return;
@@ -208,60 +148,9 @@ export function AuthGate({
       setCheckingResident(false);
     });
     return unsub;
-  }, [user, isAuthorized, isEmailVerified]);
-
-  // If user verified email and has a pending non-password draft in sessionStorage, auto-submit it once
-  useEffect(() => {
-    if (
-      !user ||
-      isAuthorized ||
-      !isEmailVerified ||
-      checkingResident ||
-      ownResident ||
-      autoSubmittingDraftRef.current
-    ) {
-      return;
-    }
-    const draft = loadRegistrationDraft(user.uid);
-    if (!draft) return;
-
-    autoSubmittingDraftRef.current = true;
-    setVerifyBusy(true);
-    setVerifyError(null);
-    selfRegisterResident(
-      {
-        ...draft,
-        dateRegistered: getTodayISODate(),
-      },
-      auth.currentUser || user
-    )
-      .then((created) => {
-        clearRegistrationDraft(user.uid);
-        setOwnResident(created);
-      })
-      .catch((err) => {
-        setVerifyError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to submit your household registration. Please review the form below.'
-        );
-      })
-      .finally(() => {
-        setVerifyBusy(false);
-        autoSubmittingDraftRef.current = false;
-      });
-  }, [user, isAuthorized, isEmailVerified, checkingResident, ownResident]);
+  }, [user, isAuthorized]);
 
   const displayEstateName = publicConfig.estateName || estateName;
-
-  const handleSignOutCleanup = () => {
-    if (user) {
-      clearRegistrationDraft(user.uid);
-    }
-    setVerifyError(null);
-    setVerifyInfo(null);
-    onSignOut();
-  };
 
   const handleCreateResidentAccount = async (e: FormEvent) => {
     e.preventDefault();
@@ -313,39 +202,31 @@ export function AuthGate({
         // Non-fatal if display name update fails
       }
 
-      // Persist only non-password household details in sessionStorage while verifying email
-      saveRegistrationDraft(cred.user.uid, {
-        fullName: regFullName.trim(),
-        phone: regPhone.trim(),
-        houseNumber: regHouseNumber.trim(),
-        blockStreet: regBlockStreet.trim(),
-        apartmentType: regApartmentType,
-        occupancyType: regOccupancyType,
-        householdSize: Math.max(
-          FIELD_LIMITS.householdSizeMin,
-          1 + regHouseholdMembers.length,
-          regHouseholdSize
-        ),
-        householdMembers: regHouseholdMembers,
-        email: regEmail.trim(),
-        registrationCode: regCode.trim(),
-      });
+      // Immediately submit household registration without requiring email verification
+      const created = await selfRegisterResident(
+        {
+          fullName: regFullName.trim(),
+          phone: regPhone.trim(),
+          houseNumber: regHouseNumber.trim(),
+          blockStreet: regBlockStreet.trim(),
+          apartmentType: regApartmentType,
+          occupancyType: regOccupancyType,
+          householdSize: Math.max(
+            FIELD_LIMITS.householdSizeMin,
+            1 + regHouseholdMembers.length,
+            regHouseholdSize
+          ),
+          householdMembers: regHouseholdMembers,
+          email: regEmail.trim(),
+          dateRegistered: getTodayISODate(),
+          registrationCode: regCode.trim(),
+        },
+        cred.user
+      );
 
       setRegPassword('');
       setRegConfirmPassword('');
-
-      try {
-        await sendEmailVerification(cred.user);
-        setVerifyInfo(
-          `A verification link has been sent to ${regEmail.trim()}. Verify your email to complete your household registration.`
-        );
-      } catch (verErr) {
-        setVerifyError(
-          verErr instanceof Error
-            ? verErr.message
-            : 'Account created, but we could not send the verification email yet. Click Resend below.'
-        );
-      }
+      setOwnResident(created);
     } catch (err) {
       setRegError(mapFirebaseAuthError(err, 'Unable to create resident account.'));
     } finally {
@@ -394,64 +275,6 @@ export function AuthGate({
     }
   };
 
-  const handleResendVerification = async () => {
-    const targetUser = auth.currentUser || user;
-    if (!targetUser) return;
-    setVerifyBusy(true);
-    setVerifyError(null);
-    setVerifyInfo(null);
-    try {
-      await sendEmailVerification(targetUser);
-      setVerifyInfo(
-        `Verification email resent to ${targetUser.email}. Check your inbox and spam folder.`
-      );
-    } catch (err) {
-      setVerifyError(mapFirebaseAuthError(err, 'Unable to resend verification email.'));
-    } finally {
-      setVerifyBusy(false);
-    }
-  };
-
-  const handleCheckVerifiedAndContinue = async () => {
-    const targetUser = auth.currentUser || user;
-    if (!targetUser) return;
-    setVerifyBusy(true);
-    setVerifyError(null);
-    setVerifyInfo(null);
-    try {
-      const verified = await onRefreshUser();
-      if (!verified) {
-        setVerifyError(
-          `Your email (${targetUser.email}) is not verified yet. Please open the verification link sent to your inbox (and check spam), then click this button again.`
-        );
-        return;
-      }
-      const draft = loadRegistrationDraft(targetUser.uid);
-      if (draft && !autoSubmittingDraftRef.current) {
-        autoSubmittingDraftRef.current = true;
-        try {
-          const created = await selfRegisterResident(
-            {
-              ...draft,
-              dateRegistered: getTodayISODate(),
-            },
-            auth.currentUser || targetUser
-          );
-          clearRegistrationDraft(targetUser.uid);
-          setOwnResident(created);
-        } finally {
-          autoSubmittingDraftRef.current = false;
-        }
-      }
-    } catch (err) {
-      setVerifyError(
-        err instanceof Error ? err.message : 'Unable to verify your email status.'
-      );
-    } finally {
-      setVerifyBusy(false);
-    }
-  };
-
   if (loading || checkingResident) {
     return (
       <div className="min-h-screen bg-white flex items-center justify-center p-6">
@@ -464,129 +287,13 @@ export function AuthGate({
   }
 
   if (user && !isAuthorized) {
-    if (!isEmailVerified) {
-      const draft = loadRegistrationDraft(user.uid);
-      return (
-        <div className="min-h-screen bg-[#F9FAF9] flex flex-col justify-between p-6">
-          <header className="max-w-5xl w-full mx-auto flex items-center justify-between py-2 border-b border-neutral-200">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#0F3D2E] flex items-center justify-center text-[#D4AF37]">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <span className="font-display font-semibold text-neutral-900 tracking-tight whitespace-nowrap">
-                {displayEstateName}
-              </span>
-            </div>
-            <span className="text-xs text-neutral-500 whitespace-nowrap">
-              Email Verification
-            </span>
-          </header>
-
-          <main className="max-w-lg w-full mx-auto my-auto py-8">
-            <div className="bg-white border border-neutral-200 rounded-xl p-6 sm:p-8 space-y-5">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-[#F6F9F7] border border-[#0F3D2E]/20 flex items-center justify-center text-[#0F3D2E] shrink-0">
-                  <Mail className="w-5 h-5" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold text-neutral-900 tracking-tight">
-                    Verify Your Email to Continue
-                  </h1>
-                  <p className="text-sm text-neutral-600 mt-1 leading-relaxed">
-                    We created your resident login for{' '}
-                    <span className="font-semibold text-neutral-900">{user.email}</span>. Click
-                    the verification link sent to your email address, then click below to complete
-                    your registration.
-                  </p>
-                </div>
-              </div>
-
-              {draft && (
-                <div className="p-3.5 bg-[#F6F9F7] border border-neutral-200 rounded-lg text-xs space-y-1">
-                  <p className="font-semibold text-neutral-900">
-                    Household details ready to submit:
-                  </p>
-                  <p className="text-neutral-700">
-                    {draft.fullName} ·{' '}
-                    <span className="font-semibold text-[#0F3D2E]">{draft.occupancyType}</span> ·{' '}
-                    {draft.houseNumber}, {draft.blockStreet}
-                  </p>
-                  <p className="text-neutral-600">
-                    {draft.apartmentType} · {draft.householdSize}{' '}
-                    {draft.householdSize === 1 ? 'occupant' : 'occupants'}
-                    {draft.householdMembers.length > 0
-                      ? ` (${draft.householdMembers.join(', ')})`
-                      : ''}
-                  </p>
-                </div>
-              )}
-
-              {verifyInfo && (
-                <div className="p-3 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
-                  <span>{verifyInfo}</span>
-                </div>
-              )}
-
-              {verifyError && (
-                <div className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{verifyError}</span>
-                </div>
-              )}
-
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  disabled={verifyBusy}
-                  onClick={handleCheckVerifiedAndContinue}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#0F3D2E] hover:bg-[#14532D] rounded-lg transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  <RefreshCw className={`w-4 h-4 ${verifyBusy ? 'animate-spin' : ''}`} />
-                  {verifyBusy
-                    ? 'Checking Verification...'
-                    : draft
-                    ? "I've Verified My Email — Submit Registration"
-                    : "I've Verified My Email — Continue"}
-                </button>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={verifyBusy}
-                    onClick={handleResendVerification}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-[#0F3D2E] bg-[#F6F9F7] border border-[#0F3D2E]/25 hover:bg-emerald-50 rounded-lg transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    Resend Verification Email
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSignOutCleanup}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    Sign Out &amp; Switch Account
-                  </button>
-                </div>
-              </div>
-            </div>
-          </main>
-
-          <footer className="max-w-5xl w-full mx-auto py-4 text-xs text-neutral-400 text-center">
-            {displayEstateName} · Resident Self-Registration &amp; Portal
-          </footer>
-        </div>
-      );
-    }
-
     if (ownResident && isResidentApproved(ownResident)) {
       return (
         <ResidentPortalView
           resident={ownResident}
           user={user}
           config={publicConfig}
-          onSignOut={handleSignOutCleanup}
+          onSignOut={onSignOut}
         />
       );
     }
@@ -614,7 +321,24 @@ export function AuthGate({
               config={publicConfig}
               existingResident={ownResident}
               onRegistered={(created) => setOwnResident(created)}
-              onSignOut={handleSignOutCleanup}
+              onSignOut={onSignOut}
+              initialDraft={
+                !ownResident && regFullName.trim()
+                  ? {
+                      fullName: regFullName,
+                      phone: regPhone,
+                      houseNumber: regHouseNumber,
+                      blockStreet: regBlockStreet,
+                      apartmentType: regApartmentType,
+                      occupancyType: regOccupancyType,
+                      householdSize: regHouseholdSize,
+                      householdMembers: regHouseholdMembers,
+                      email: regEmail,
+                      registrationCode: regCode,
+                      errorMsg: regError,
+                    }
+                  : undefined
+              }
             />
           </main>
 
@@ -645,7 +369,7 @@ export function AuthGate({
           </div>
           <button
             type="button"
-            onClick={handleSignOutCleanup}
+            onClick={onSignOut}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
@@ -964,7 +688,7 @@ export function AuthGate({
                   >
                     <UserPlus className="w-4 h-4 shrink-0" />
                     {regSubmitting
-                      ? 'Creating Account...'
+                      ? 'Submitting Registration...'
                       : 'Create Account & Register Household'}
                   </button>
 
